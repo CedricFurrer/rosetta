@@ -594,7 +594,7 @@ def append_missing_regionalized_flows_to_methods(biosphere_standardized: dict,
 
     # Loop through each method registered beforehand
     for method_tuple in met:
-        
+        print(method_tuple)
         # Extract the LCIA method meta data to dictionary
         method_dict = copy.deepcopy(bw2data.Method(method_tuple).metadata)
         
@@ -608,10 +608,40 @@ def append_missing_regionalized_flows_to_methods(biosphere_standardized: dict,
         existing_factors_dict = copy.deepcopy({key: cf for key, cf in bw2data.Method(method_tuple).load()})
         
         # Extract all flow ID's that appear in the method exchanges
-        needed_flows = set([(biosphere_standardized[key]["name"],
-                             biosphere_standardized[key]["categories"],
-                             biosphere_standardized[key]["unit"]) for key in list(existing_factors_dict.keys())])
+        needed_flows = set()
+        new_factors = {}
         
+        for key, cf in existing_factors_dict.items():
+            flow = biosphere_standardized[key]
+            name, categories, unit = flow["name"], flow["categories"], flow["unit"]
+        
+            needed_flows.add((name, categories, unit))
+        
+            if name.endswith("/m3"):
+                stripped = (name[:-len("/m3")], categories, unit)
+                
+        
+                matched = [
+                    (k, act) for k, act in biosphere_standardized.items()
+                    if act["name"] == stripped[0]
+                    and act["unit"] == stripped[2]
+                    and tuple(act["categories"]) == tuple(stripped[1])
+                    and act.get("location") == "GLO"
+                ]
+        
+                if len(matched) != 1:
+                    # print(f"{len(matched)} matches for {stripped}")
+                    continue
+        
+                key_matched, match = matched[0]
+        
+                if key_matched and key_matched not in existing_factors_dict and key_matched not in new_factors:
+                    new_factors[key_matched] = cf
+                    needed_flows.add(stripped)
+        
+        existing_factors_dict.update(new_factors)
+        
+                    
         # Loop through each flow ID
         for flow_ID_tuple in needed_flows:
             
@@ -944,12 +974,13 @@ def register_biosphere(Brightway_project_name: str,
     # Loop through each method and subsequently through each characterization factor of the method to extract the biosphere flow
     # Loop through each method
     for imported_method in copy.deepcopy(imported_methods):
-        
+
         # Loop through each biosphere flow
         for flow in imported_method["exchanges"]:
             
             # For the biosphere database, we don't need to keep the amount field, so we can delete it
-            del flow["amount"]
+            if 'amount' in flow.keys() :
+                del flow["amount"]
             
             # Usually, biosphere flows are unique by name, categories and unit. However, we extracted a 'location' field from the name, therefore there are also unique by location
             # We extract the ID tuple, that means we construct for each flow an ID by the 'identifying_fields' (name, categories, unit, location) 

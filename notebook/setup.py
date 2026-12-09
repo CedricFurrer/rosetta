@@ -30,15 +30,18 @@ from utils import (change_brightway_project_directory,
 #%% File- and folderpaths, key variables
 start_time = datetime.now()
 
-# LCI and LCIA data
-LCI_ecoinvent_simapro_folderpath: pathlib.Path = here.parent / "data" / "lci" / "ECO_fromSimaPro"
-LCI_agribalyse_simapro_folderpath: pathlib.Path = here.parent / "data" / "lci" / "AGB_fromSimaPro"
-LCI_agrifootprint_simapro_folderpath: pathlib.Path = here.parent / "data" / "lci" / "AGF_fromSimaPro"
-LCI_wfldb_simapro_folderpath: pathlib.Path = here.parent / "data" / "lci" / "WFLDB_fromSimaPro"
-LCI_salca_simapro_folderpath: pathlib.Path = here.parent / "data" / "lci" / "SALCA_fromSimaPro"
-LCI_fooddk_simapro_folderpath: pathlib.Path = here.parent / "data" / "lci" / "FoodDK_fromSimaPro"
-LCI_esu_simapro_folderpath: pathlib.Path = here.parent / "data" / "lci" / "ESU_fromSimaPro"
-LCIA_SimaPro_CSV_folderpath: pathlib.Path = here.parent / "data" / "lcia" / "fromSimaPro"
+# LCI and LCIA data 
+path_to_databases : pathlib.Path = here.parent / "data" / "lci"
+path_to_methods : pathlib.Path = here.parent / "data" / "lcia"
+
+LCI_ecoinvent_simapro_folderpath: pathlib.Path = path_to_databases / "ECO_fromSimaPro"
+LCI_agribalyse_simapro_folderpath: pathlib.Path = path_to_databases / "AGB_fromSimaPro"
+LCI_agrifootprint_simapro_folderpath: pathlib.Path = path_to_databases / "AGF_fromSimaPro"
+LCI_wfldb_simapro_folderpath: pathlib.Path = path_to_databases / "WFLDB_fromSimaPro"
+LCI_salca_simapro_folderpath: pathlib.Path = path_to_databases / "SALCA_fromSimaPro"
+LCI_fooddk_simapro_folderpath: pathlib.Path = path_to_databases/ "FoodDK_fromSimaPro"
+LCI_esu_simapro_folderpath: pathlib.Path = path_to_databases / "ESU_fromSimaPro"
+LCIA_SimaPro_CSV_folderpath: pathlib.Path = path_to_methods / "fromSimaPro"
 
 
 # Generic and Brightway
@@ -62,7 +65,7 @@ change_brightway_project_directory(project_path)
 # If project already exists, raise error
 if project_name in bw2data.projects:
     raise ValueError("Project '{}' already exists and does not need any setup.".format(project_name))
-    # bw2data.projects.delete_project(project_name)
+    # bw2data.projects.delete_project(name = project_name, delete_dir = True)
     # list(bw2data.projects)
 
 # Set project
@@ -75,11 +78,11 @@ output_path: pathlib.Path = pathlib.Path(bw2data.projects.output_dir)
 #%% Defaults for key variables
 biosphere_db_name_simapro: str = "biosphere3 - from SimaPro"
 unlinked_biosphere_db_name: str = biosphere_db_name_simapro + " - unlinked"
-ecoinvent_db_name_simapro: str = "ecoinvent v3.11 Cut-off - SimaPro - regionalized"
+ecoinvent_db_name_simapro: str = "ecoinvent v3.12 Cut-off - SimaPro - regionalized"
 agribalyse_db_name_simapro: str = "Agribalyse v3.2 - SimaPro - regionalized (SimaPro background ecoinvent v3.9.1)"
-agrifootprint_db_name_simapro: str = "AgriFootprint v7.0.1 - SimaPro - regionalized (SimaPro background ecoinvent v3.9.1)"
+agrifootprint_db_name_simapro: str = "AgriFootprint v7.0.1 - SimaPro - regionalized (SimaPro background ecoinvent v3.10.1)"
 wfldb_db_name_simapro: str = "World Food LCA Database v3.5 - SimaPro - regionalized (SimaPro background ecoinvent v3.5)"
-salca_db_name_simapro: str = "SALCA Database v3.11 - SimaPro - regionalized (SimaPro background ecoinvent v3.11)"
+salca_db_name_simapro: str = "SALCA Database v3.12 - SimaPro - regionalized (SimaPro background ecoinvent v3.11)"
 fooddk_db_name_simapro: str = "LCA Food DK - SimaPro"
 esu_db_name_simapro: str = "ESU Services - SimaPro - regionalized (SimaPro background ecoinvent v3.11)"
 
@@ -176,7 +179,7 @@ if fooddk_db_name_simapro in bw2data.databases:
     del bw2data.databases[fooddk_db_name_simapro]
 
 # Write database
-print("\n------- Write database: " + wfldb_db_name_simapro)
+print("\n------- Write database: " + fooddk_db_name_simapro)
 fooddk_db_simapro.write_database()
 
 # Free up memory
@@ -436,11 +439,11 @@ salca_db_simapro.apply_strategy(partial(change_database_name,
                                         new_db_name = salca_db_name_simapro,
                                         ))
 
-salca_db_simapro.apply_strategy(partial(migrate_from_excel_file,
-                                        excel_migration_filepath = LCI_salca_simapro_folderpath / "custom_migration_SALCA.xlsx",
-                                        migrate_activities = False,
-                                        migrate_exchanges = True),
-                                verbose = True)
+# salca_db_simapro.apply_strategy(partial(migrate_from_excel_file,
+#                                         excel_migration_filepath = LCI_salca_simapro_folderpath / "custom_migration_SALCA.xlsx",
+#                                         migrate_activities = False,
+#                                         migrate_exchanges = True),
+#                                 verbose = True)
 
 salca_db_simapro.apply_strategy(partial(link.link_activities_internally,
                                         production_exchanges = True,
@@ -768,4 +771,53 @@ print('Time elapsed' , str(round((end_time - start_time).seconds/60)), 'minutes'
 #                                                  decimal_separator = ".",
 #                                                  date_separator = ".",
 #                                                  short_date_format = "dd.MM.yyyy")
+
+#%% Export relevant metadata to excel
+# import pandas as pd
+
+# bios = (
+#     list(bw2data.Database(biosphere_db_name_simapro)) + 
+#     list(bw2data.Database(unlinked_biosphere_db_name))
+# )
+
+# invs = (
+#     list(bw2data.Database(ecoinvent_db_name_simapro)) +
+#     list(bw2data.Database(salca_db_name_simapro)) +
+#     list(bw2data.Database(wfldb_db_name_simapro)) +
+#     list(bw2data.Database(agrifootprint_db_name_simapro)) +
+#     list(bw2data.Database(agribalyse_db_name_simapro)) +
+#     list(bw2data.Database(fooddk_db_name_simapro)) +
+#     list(bw2data.Database(esu_db_name_simapro))
+# )
+
+# list_of_dicts_bios: list[dict] = [
+#     {
+#      "database": bio["database"],
+#      "name": bio["name"],
+#      "SimaPro_name": bio["SimaPro_name"],
+#      "SimaPro_top_category": bio["SimaPro_categories"][0],
+#      "SimaPro_sub_category": bio["SimaPro_categories"][1] if len(bio["SimaPro_categories"]) > 1 else None,
+#      "SimaPro_unit": bio["SimaPro_unit"],
+#      "Location": bio["location"]
+#      }
+#     for bio in bios
+# ]
+# pd.DataFrame(list_of_dicts_bios).to_excel(output_path / "all_biosphere_flows.xlsx")
+
+
+# list_of_dicts_invs: list[dict] = [
+#     {
+#      "database": inv["database"],
+#      "name": inv["name"],
+#      "SimaPro_name": inv["SimaPro_name"],
+#      "SimaPro_top_category": inv["SimaPro_categories"][0],
+#      "SimaPro_sub_category": inv["SimaPro_categories"][1] if len(inv["SimaPro_categories"]) > 1 else None,
+#      "SimaPro_unit": inv["SimaPro_unit"],
+#      "Location": inv["location"]
+#      }
+#     for inv in invs
+# ]
+# pd.DataFrame(list_of_dicts_invs).to_excel(output_path / "all_inventory_flows.xlsx")
+
+
 

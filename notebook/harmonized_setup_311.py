@@ -5,6 +5,8 @@ if __name__ == "__main__":
     import os
     os.chdir(here.parent)
 
+import re
+import ast
 import copy
 import json
 import utils
@@ -20,19 +22,19 @@ from lcia import (import_SimaPro_LCIA_methods,
                   register_biosphere,
                   register_SimaPro_LCIA_methods,
                   register_XML_LCIA_methods,
-                  # add_damage_normalization_weighting,
                   write_biosphere_flows_and_method_names_to_XLSX)
 
 from lci import (unregionalize_biosphere,
                  import_SimaPro_LCI_inventories,
                  import_XML_LCI_inventories,
                  migrate_from_excel_file,
-                 migrate_from_json_file,
+                 # migrate_from_json_file,
                  create_XML_biosphere_from_elmentary_exchanges_file,
                  create_XML_biosphere_from_LCI,
+                 create_structured_migration_dictionary_from_excel,
                  select_inventory_using_regex)
 
-from harmonization import (create_harmonized_biosphere_migration,
+from harmonization import (# create_harmonized_biosphere_migration,
                            elementary_flows_that_are_not_used_in_XML_methods)
 
 from activity_harmonization import (ActivityHarmonization,
@@ -42,8 +44,19 @@ from correspondence.correspondence import Correspondence
 
 from utils import (change_brightway_project_directory,
                    change_database_name)
-from calculation import LCA_Calculation
+
 import helper as hp
+
+if __name__ == "__main__":
+    import os
+    os.chdir(here)
+
+import randonneur as rn
+from build_randonneur_mapping_tech import build_datapackage_tech, write_outputs_tech
+from build_randonneur_mapping_bio import build_datapackage_bio, write_outputs_bio
+
+from calculation_impacts import calculate_all_impacts
+from extraction_cf import extract_characterization_factors
 
 #%% File- and folderpaths, key variables
 
@@ -55,6 +68,7 @@ LCI_ecoinvent_xml_data_folderpath: pathlib.Path = LCI_ecoinvent_xml_folderpath /
 LCI_ecoinvent_xml_datasets_folderpath_temp: pathlib.Path = LCI_ecoinvent_xml_data_folderpath_temp / "datasets"
 LCI_ecoinvent_xml_datasets_folderpath: pathlib.Path = LCI_ecoinvent_xml_data_folderpath / "datasets"
 LCI_agribalyse_simapro_folderpath: pathlib.Path = here.parent / "data" / "lci" / "AGB_fromSimaPro"
+LCI_ecoinvent_openlca_folderpath: pathlib.Path = here.parent / "data" / "lci" / "ECO_fromOpenLCA"
 LCI_agrifootprint_simapro_folderpath: pathlib.Path = here.parent / "data" / "lci" / "AGF_fromSimaPro"
 LCI_wfldb_simapro_folderpath: pathlib.Path = here.parent / "data" / "lci" / "WFLDB_fromSimaPro"
 LCI_salca_simapro_folderpath: pathlib.Path = here.parent / "data" / "lci" / "SALCA_fromSimaPro"
@@ -69,17 +83,18 @@ LCIA_XML_sheetname: str = "CFs"
 LCIA_XML_elementary_exchanges_filename: str = "ElementaryExchanges.xml"
 LCIA_XML_elementary_exchanges_filepath_temp: pathlib.Path = LCI_ecoinvent_xml_data_folderpath_temp / "MasterData" / LCIA_XML_elementary_exchanges_filename
 LCIA_XML_elementary_exchanges_filepath: pathlib.Path = LCI_ecoinvent_xml_data_folderpath / "MasterData" / LCIA_XML_elementary_exchanges_filename
+LCIA_openlca_CSV_folderpath: pathlib.Path = here.parent / "data" / "lcia" / "fromOpenLCA"
 
 # Generic and Brightway
 if bw2data.__version__[0] >= 4:
-    project_path: pathlib.Path = here.parent.parent  / "Brightway2.5_projects"
+    project_path: pathlib.Path = here.parent.parent  / "projects"
 else:
-    project_path: pathlib.Path = here.parent.parent / "Brightway2_projects"
+    project_path: pathlib.Path = here.parent.parent / "projects"
 
 start_time: datetime.datetime = datetime.datetime.now()
 project_path.mkdir(exist_ok = True)
-project_name: str = "Brightway paper v2.4"
-# project_name: str = "test"
+project_name: str = "Brightway paper v2.8"
+# project_name: str = "openLCA test XML methods"
 
 # Correspondence files
 folderpath_correspondence_files: pathlib.Path = here.parent / "correspondence" / "data"
@@ -87,17 +102,20 @@ folderpath_correspondence_files: pathlib.Path = here.parent / "correspondence" /
 #%% Change brightway project directory and setup project
 change_brightway_project_directory(project_path)
 
+bw2data.projects.set_current("Brightway_paper_default")
+bw2data.projects.copy_project(
+    new_name = project_name,
+    switch = False
+)
+
 # If project already exists, raise error
 if project_name in bw2data.projects:
     raise ValueError("Project '{}' already exists and does not need any setup.".format(project_name))
     bw2data.projects.delete_project(name = project_name, delete_dir = True)
-    # bw2data.projects.delete_project(name = "test111", delete_dir = True)
-    # bw2data.projects.rename_project("Brightway paper")
 
 # Set project
 bw2data.projects.set_current(project_name)
-# print(bw2data.databases)
-# del bw2data.databases["AgriFootprint v7.0.1 - SimaPro - unregionalized (XML background ecoinvent v3.12)"]
+
 
 #%% File- and folderpaths
 
@@ -105,8 +123,10 @@ bw2data.projects.set_current(project_name)
 output_path: pathlib.Path = pathlib.Path(bw2data.projects.output_dir)
 
 # Migration
-filename_biosphere_migration_data: str = "biosphere_migration.json"
-filepath_biosphere_migration_data: pathlib.Path = output_path / filename_biosphere_migration_data
+filename_biosphere_migration_excel_data: str = "biosphere_migration.xlsx"
+filename_biosphere_migration_json_data: str = "biosphere_migration.json"
+filepath_biosphere_migration_excel_data: pathlib.Path = output_path / filename_biosphere_migration_excel_data
+filepath_biosphere_migration_json_data: pathlib.Path = output_path / filename_biosphere_migration_json_data
 filepath_AGB_background_ei_migration_data: pathlib.Path = output_path / "AGB_background_ei_migration_data.json"
 filepath_WFLDB_background_ei_migration_data: pathlib.Path = output_path / "WFLDB_background_ei_migration_data.json"
 filepath_SALCA_background_ei_migration_data: pathlib.Path = output_path / "SALCA_background_ei_migration_data.json"
@@ -125,12 +145,14 @@ filename_agrifootprint_custom_mapping_harmonization: str = "custom_mapping_harmo
 #%% Defaults for key variables
 biosphere_db_name_simapro: str = "biosphere3 - from SimaPro"
 biosphere_db_name_xml: str = "biosphere3 - from XML"
+biosphere_db_name_openlca: str = "biosphere3 - from openLCA"
 unlinked_biosphere_db_name: str = biosphere_db_name_simapro + " - unlinked"
 
 ecoinvent_db_name_simapro: str = "ecoinvent v3.11 Cut-off - SimaPro - regionalized"
 ecoinvent_db_name_simapro_unreg: str = "ecoinvent v3.11 Cut-off - SimaPro - unregionalized"
 ecoinvent_db_name_xml: str = "ecoinvent v3.11 Cut-off - XML - unregionalized"
 ecoinvent_db_name_xml_migrated: str = "ecoinvent v3.11 Cut-off - XML - unregionalized (migrated to SimaPro biosphere)"
+ecoinvent_db_name_openlca: str = "ecoinvent v3.11 Cut-off - OpenLCA - unregionalized"
 
 agribalyse_db_name_simapro: str = "Agribalyse v3.2 - SimaPro - unregionalized (SimaPro background ecoinvent v3.9.1)"
 agribalyse_db_name_updated_simapro: str = "Agribalyse v3.2 - SimaPro  - unregionalized (XML background ecoinvent v3.11)"
@@ -143,6 +165,7 @@ wfldb_db_name_updated_simapro: str = "World Food LCA Database v3.5 - SimaPro - u
 
 salca_db_name_simapro: str = "SALCA Database v3.11 - SimaPro - unregionalized (SimaPro background ecoinvent v3.11)"
 salca_db_name_updated_simapro: str = "SALCA Database v3.11 - SimaPro - unregionalized (XML background ecoinvent v3.11)"
+
 
 #%% Import SimaPro LCIA methods and create SimaPro biosphere database
 methods: list[dict] = import_SimaPro_LCIA_methods(path_to_SimaPro_CSV_LCIA_files = LCIA_SimaPro_CSV_folderpath,
@@ -168,15 +191,6 @@ register_SimaPro_LCIA_methods(imported_methods = methods,
                               logs_output_path = output_path,
                               verbose = True)
 
-# add_damage_normalization_weighting(original_method = ("SALCA v2.01", "CEENE - Fossil fuels"),
-#                                    normalization_factor = 2,
-#                                    weighting_factor = None,
-#                                    damage_factor = None,
-#                                    new_method = ("SALCA v2.01", "CEENE - Fossil fuels", "normalized"),
-#                                    new_method_unit = "MJeq",
-#                                    new_method_description = "added a normalization factor of 2 to the original method",
-#                                    verbose = True)
-
 write_biosphere_flows_and_method_names_to_XLSX(biosphere_db_name = biosphere_db_name_simapro,
                                                output_path = output_path,
                                                verbose = True)
@@ -186,74 +200,108 @@ del methods
 
 
 #%% Custom function to extract the LCI exchanges from a LCI importer object
-def extract_LCI_exchanges(acts: list, db_name: str):
-    import bw2calc
+
+def _factorize(M):
+    """Return a solve(rhs) function for a sparse matrix M (rhs may be 2D)."""
+    try:
+        from pypardiso import factorized
+        return factorized(M.tocsr()), "pypardiso"
+    except ImportError:
+        from scipy.sparse.linalg import splu
+        return splu(M.tocsc()).solve, "SuperLU"
+
+
+def extract_LCI_exchanges(acts: list, db_name: str, chunk_size: int = 500,
+                          verbose: bool = True) -> pd.DataFrame:
+    """Per biosphere flow: number of activities with non-zero inventory and
+    sum of inventory over all activities in `acts`.
+
+    Uses forward solves (one per activity) or adjoint solves (one per
+    biosphere flow), whichever needs fewer.
+    """
+    from time import perf_counter
+
     import numpy as np
+    import pandas as pd
+    import bw2calc
     
-    act_db, _ = acts[0].key
-    lca_object = bw2calc.LCA({acts[0].key: 1}, method = list(bw2data.methods)[0])
-    lca_object.lci()
-    lca_object.lcia()
+    if verbose:
+        print(db_name)
     
-    biosphere_keys = np.array([str(m) for m in lca_object.biosphere_dict.keys()], dtype = "U")
+    UNIT_CONVERSIONS: dict[str, float] = {
+        "kilogram": 1, "kilowatt hour": 1 / 3.6, "megajoule": 1, "kilometer": 0.001,
+        "meter": 1, "kilometer-year": 0.001, "meter-year": 1, "square meter-year": 1,
+        "cubic meter-year": 1, "guest night": 1, "guestnight": 1, "unit": 1,
+        "hour": 1 / 60, "minutes": 1, "hectare": 0.0001, "square meter": 1,
+        "cubic meter": 0.001, "litre": 1, "person kilometer": 1, "ton kilometer": 1,
+        "kilogram day": 1,
+    }
     
-    conversions: dict[str, dict[str, float]] = {"kilogram": 1,
-                                                "kilowatt hour": 1/3.6,
-                                                "megajoule": 1,
-                                                "kilometer": 0.001,
-                                                "meter": 1,
-                                                "kilometer-year": 0.001,
-                                                "meter-year": 1,
-                                                "square meter-year": 1,
-                                                "cubic meter-year": 1,
-                                                "guest night": 1,
-                                                "guestnight": 1,
-                                                "unit": 1,
-                                                "hour": 1/60,
-                                                "minutes": 1,
-                                                "hectare": 0.0001,
-                                                "square meter": 1,
-                                                "cubic meter": 0.001,
-                                                "litre": 1,
-                                                "person kilometer": 1,
-                                                "ton kilometer": 1,
-                                                "kilogram day": 1
-                                                }
+    t0 = perf_counter()
+    log = (lambda msg: print(f"[{perf_counter() - t0:7.1f} s] {msg}")) if verbose else (lambda msg: None)
 
-    # Pre-allocate result arrays
-    emission_contribution = {}
-    
-    for act in hp.progressbar(acts):
-        conv_factor = conversions[act["unit"]]
-        lca_object.redo_lci({act: 1 * conv_factor})
-        
-        # Extract non-zero inventory values
-        inventory_sum = np.array(lca_object.inventory.sum(axis=1))[:, 0]
-        mask = inventory_sum != 0
-        
-        # Only process non-zero entries
-        n_nonzero = mask.sum()
-        if n_nonzero > 0:
-            
-            for i in np.where(mask)[0]:
-                bio_id: tuple = literal_eval(str(biosphere_keys[i]))
-                emission = inventory_sum[i]
-                
-                if bio_id not in emission_contribution:
-                    emission_contribution[bio_id]: list[int, float] = [0, float(0)]
-                
-                emission_contribution[bio_id][0] += 1
-                emission_contribution[bio_id][1] += emission
+    act_db = acts[0].key[0]
 
-    emission_contribution_list: list[dict] = [{"Activity_database": act_db,
-                                               "Flow_database": flow_db,
-                                               "Flow_code": flow_code,
-                                               "Number_of_activities_that_use_this_flow": n,
-                                               "Database_emission_sum": emission_sum
-                                               } for (flow_db, flow_code), (n, emission_sum) in emission_contribution.items()]
-    
-    df: pd.DataFrame = pd.DataFrame(emission_contribution_list)
-    return df
+    # Matrices (no LCIA needed)
+    lca = bw2calc.LCA({acts[0].key: 1})
+    lca.load_lci_data()
+    A = lca.technosphere_matrix
+    B = lca.biosphere_matrix.tocsr()
+    n_prod, n_bio = A.shape[0], B.shape[0]
+    log(f"Matrices loaded: {n_prod} products, {n_bio} biosphere flows")
+
+    n_acts = len(acts)
+    rows = np.fromiter((lca.product_dict[a.key] for a in acts), dtype=np.int64, count=n_acts)
+    factors = np.fromiter((UNIT_CONVERSIONS[a["unit"]] for a in acts), dtype=np.float64, count=n_acts)
+    log(f"Demand set up for {n_acts} activities")
+
+    # Biosphere flows with at least one direct exchange; all others are always zero
+    active_bio = np.flatnonzero(np.diff(B.indptr))
+    use_adjoint = active_bio.size < n_acts
+
+    counts = np.zeros(n_bio, dtype=np.int64)
+    sums = np.zeros(n_bio, dtype=np.float64)
+
+    if use_adjoint:
+        # G[j, i] = f_i * y_j[r_i], with A^T y_j = b_j^T  -> one solve per flow
+        solve, solver = _factorize(A.T)
+        log(f"Factorized A^T with {solver}; adjoint mode, {active_bio.size} solves")
+        for start in range(0, active_bio.size, chunk_size):
+            c = active_bio[start:start + chunk_size]
+            Y = solve(B[c].T.toarray())          # (n_prod, k)
+            Gc = Y[rows, :].T * factors          # (k, n_acts)
+            counts[c] = np.count_nonzero(Gc, axis=1)
+            sums[c] = Gc.sum(axis=1)
+            log(f"  flows {start + c.size}/{active_bio.size}")
+    else:
+        # G = B X, with A X = D  -> one solve per activity
+        solve, solver = _factorize(A)
+        log(f"Factorized A with {solver}; forward mode, {n_acts} solves")
+        for start in range(0, n_acts, chunk_size):
+            r = rows[start:start + chunk_size]
+            k = r.size
+            D = np.zeros((n_prod, k), dtype=np.float64, order="F")
+            D[r, np.arange(k)] = factors[start:start + k]
+            G = B @ solve(D)                     # (n_bio, k)
+            counts += np.count_nonzero(G, axis=1)
+            sums += G.sum(axis=1)
+            log(f"  activities {start + k}/{n_acts}")
+
+    # Output
+    idx = np.flatnonzero(counts)
+    rev_bio = {v: k for k, v in lca.biosphere_dict.items()}
+    flow_keys = [rev_bio[i] for i in idx]
+    log("Done")
+
+    return pd.DataFrame({
+        "Activity_database": act_db,
+        "Flow_database": [k[0] for k in flow_keys],
+        "Flow_code": [k[1] for k in flow_keys],
+        "Number_of_activities_that_use_this_flow": counts[idx],
+        "Database_emission_sum": sums[idx],
+    })
+
+
 
 
 #%% Import the original ecoinvent database extract from SimaPro
@@ -479,15 +527,6 @@ if wfldb_db_name_simapro in bw2data.databases:
 print("\n------- Write database: " + wfldb_db_name_simapro)
 wfldb_db_simapro.write_database()
 
-# # Create a database object that will be used afterwards to update the background
-# wfldb_db_updated_simapro: bw2io.importers.base_lci.LCIImporter = bw2io.importers.base_lci.LCIImporter(wfldb_db_name_updated_simapro)
-# wfldb_db_updated_simapro.data: list[dict] = copy.deepcopy(wfldb_db_simapro.data)
-
-# # Rename the database with the new name
-# wfldb_db_updated_simapro.apply_strategy(partial(change_database_name,
-#                                                 new_db_name = wfldb_db_name_updated_simapro,
-#                                                 ))
-
 # Free up memory
 del wfldb_db_simapro
 
@@ -562,15 +601,6 @@ if salca_db_name_simapro in bw2data.databases:
 print("\n------- Write database: " + salca_db_name_simapro)
 salca_db_simapro.write_database()
 
-# # Create a database object that will be used afterwards to update the background
-# salca_db_updated_simapro: bw2io.importers.base_lci.LCIImporter = bw2io.importers.base_lci.LCIImporter(salca_db_name_updated_simapro)
-# salca_db_updated_simapro.data: list[dict] = copy.deepcopy(salca_db_simapro.data)
-
-# # Rename the database with the new name
-# salca_db_updated_simapro.apply_strategy(partial(change_database_name,
-#                                                 new_db_name = salca_db_name_updated_simapro,
-#                                                 ))
-
 # Free up memory
 del salca_db_simapro
 
@@ -630,15 +660,6 @@ if agribalyse_db_name_simapro in bw2data.databases:
 # Write database
 print("\n------- Write database: " + agribalyse_db_name_simapro)
 agribalyse_db_simapro.write_database()
-
-# # Create a database object that will be used afterwards to update the background
-# agribalyse_db_updated_simapro: bw2io.importers.base_lci.LCIImporter = bw2io.importers.base_lci.LCIImporter(agribalyse_db_name_updated_simapro)
-# agribalyse_db_updated_simapro.data: list[dict] = copy.deepcopy(agribalyse_db_simapro.data)
-
-# # Rename the database with the new name
-# agribalyse_db_updated_simapro.apply_strategy(partial(change_database_name,
-#                                                      new_db_name = agribalyse_db_name_updated_simapro,
-#                                                      ))
 
 # Free up memory
 del agribalyse_db_simapro
@@ -706,17 +727,176 @@ if agrifootprint_db_name_simapro in bw2data.databases:
 print("\n------- Write database: " + agrifootprint_db_name_simapro)
 agrifootprint_db_simapro.write_database()
 
-# # Create a database object that will be used afterwards to update the background
-# agrifootprint_db_updated_simapro: bw2io.importers.base_lci.LCIImporter = bw2io.importers.base_lci.LCIImporter(agrifootprint_db_name_updated_simapro)
-# agrifootprint_db_updated_simapro.data: list[dict] = copy.deepcopy(agrifootprint_db_simapro.data)
-
-# # Rename the database with the new name
-# agrifootprint_db_updated_simapro.apply_strategy(partial(change_database_name,
-#                                                         new_db_name = agrifootprint_db_name_updated_simapro,
-#                                                         ))
-
 # Free up memory
 del agrifootprint_db_simapro
+
+
+
+#%% Extract the SimaPro biosphere
+
+# Create the biosphere from registered biosphere databases (here from SimaPro)
+biosphere_flows_from_SimaPro: list[dict] = [dict(m) for m in bw2data.Database(biosphere_db_name_simapro)] + [dict(m) for m in bw2data.Database(unlinked_biosphere_db_name)]
+
+# Write Excel files
+flows_in_ecoinvent_simapro: dict = {exc["input"]: exc for m in ecoinvent_db_simapro for exc in m["exchanges"] if exc["type"] == "biosphere"}
+characterized_flows_simapro: dict = {}
+
+for m in bw2data.methods:
+    for n in bw2data.Method(m).load():
+        characterized_flows_simapro[n[0]]: float = n[1]
+
+# Initialize variables
+biosphere_from_SimaPro: dict = {}
+df_biosphere_from_SimaPro: list[dict] = []
+
+# Loop through each potential flow
+for m in biosphere_flows_from_SimaPro:
+    
+    ID: tuple[str, str] = (m["database"], m["code"])
+    in_ecoinvent_database: bool = flows_in_ecoinvent_simapro.get(ID) is not None
+    is_characterized: bool = characterized_flows_simapro.get(ID) is not None
+    
+    if ID not in biosphere_from_SimaPro:
+        biosphere_from_SimaPro[ID] = True
+        df_biosphere_from_SimaPro += [{**m,
+                                       "is_characterized_in_at_least_one_LCIA_method": is_characterized,
+                                       "is_used_in_ecoinvent_database": in_ecoinvent_database}]
+
+# Create and write dataframe
+df_biosphere_flows_from_SimaPro: pd.DataFrame = pd.DataFrame(df_biosphere_from_SimaPro)
+df_biosphere_flows_from_SimaPro.to_excel(output_path / "biosphere_flows_from_SimaPro.xlsx")
+
+
+
+#%% Import openLCA LCIA methods and create openLCA biosphere database
+methods: list[dict] = import_SimaPro_LCIA_methods(path_to_SimaPro_CSV_LCIA_files = LCIA_openlca_CSV_folderpath,
+                                                  encoding = "latin-1",
+                                                  delimiter = ";",
+                                                  verbose = True)
+
+# aaa = [(m["name"], db_name, bio_id, cf) for m in methods for (db_name, bio_id), cf in bw2data.Method(m["name"]).load() if "SimaPro" in db_name]
+
+# Delete biosphere database if already existing
+if biosphere_db_name_openlca in bw2data.databases:
+    print("\n------- Delete database: " + biosphere_db_name_openlca)
+    del bw2data.databases[biosphere_db_name_openlca]
+
+methods_copy = copy.deepcopy(bw2data.methods)
+for method in methods_copy:
+    if "openLCA" in method[0]:
+        del bw2data.methods[method]
+
+register_biosphere(Brightway_project_name = project_name,
+                   BRIGHTWAY2_DIR = project_path,
+                   biosphere_db_name = biosphere_db_name_openlca,
+                   imported_methods = methods,
+                   verbose = True)
+
+register_SimaPro_LCIA_methods(imported_methods = methods,
+                              biosphere_db_name = biosphere_db_name_openlca,
+                              Brightway_project_name = project_name,
+                              BRIGHTWAY2_DIR = project_path,
+                              logs_output_path = output_path,
+                              append_missing_regionalized_flows = False,
+                              verbose = True)
+
+write_biosphere_flows_and_method_names_to_XLSX(biosphere_db_name = biosphere_db_name_openlca,
+                                               output_path = output_path,
+                                               verbose = True)
+
+# Free up memory
+del methods
+
+
+
+#%% Import ecoinvent LCI database from openLCA
+ecoinvent_db_openlca: bw2io.importers.base_lci.LCIImporter = import_SimaPro_LCI_inventories(SimaPro_CSV_LCI_filepaths = [LCI_ecoinvent_openlca_folderpath / "ECO.CSV"],
+                                                                                            db_name = ecoinvent_db_name_openlca,
+                                                                                            encoding = "latin-1",
+                                                                                            delimiter = ";",
+                                                                                            verbose = True)
+
+custom_ExchangeLinker = bw2io.utils.ExchangeLinker
+
+ecoinvent_db_openlca = bw2io.utils.ExchangeLinker.link_iterable_by_fields(ecoinvent_db_openlca,
+                                                            other = (m for m in bw2data.Database(biosphere_db_name_openlca)),
+                                                            fields = ("name", "top_category", "sub_category", "location", "unit"),
+                                                            internal = False,
+                                                            kind = {"biosphere"},
+                                                            relink = False
+                                                            )
+
+ecoinvent_db_openlca.apply_strategy(partial(link.link_activities_internally,
+                                             production_exchanges = True,
+                                             substitution_exchanges = True,
+                                             technosphere_exchanges = True,
+                                             relink = False,
+                                             strip = True,
+                                             case_insensitive = True,
+                                             remove_special_characters = False,
+                                             verbose = True), verbose = True)
+
+print("\n------- Statistics")
+ecoinvent_db_openlca.statistics()
+
+# Write unlinked flows to excel
+ecoinvent_db_openlca.write_excel(only_unlinked = True)
+
+# Make a new biosphere database for the flows which are currently not linked
+# Add unlinked biosphere flows with a custom function
+utils.add_unlinked_flows_to_biosphere_database(db = ecoinvent_db_openlca,
+                                               biosphere_db_name_unlinked = unlinked_biosphere_db_name,
+                                               biosphere_db_name = biosphere_db_name_openlca,
+                                               verbose = True)
+print("\n------- Statistics")
+ecoinvent_db_openlca.statistics()
+
+# Delete ecoinvent database if already existing
+if ecoinvent_db_name_openlca in bw2data.databases:
+    print("\n------- Delete database: " + ecoinvent_db_name_openlca)
+    del bw2data.databases[ecoinvent_db_name_openlca]
+
+# Write database
+print("\n------- Write database: " + ecoinvent_db_name_openlca)
+ecoinvent_db_openlca.write_database()
+
+
+#%% Extract the openLCA biosphere
+
+# Create the biosphere from registered biosphere databases (here from SimaPro)
+biosphere_flows_from_openLCA: list[dict] = [dict(m) for m in bw2data.Database(biosphere_db_name_openlca)] + [dict(m) for m in bw2data.Database(unlinked_biosphere_db_name)]
+
+# Write Excel files
+flows_in_ecoinvent_openlca: dict = {exc["input"]: exc for m in ecoinvent_db_openlca for exc in m["exchanges"] if exc["type"] == "biosphere"}
+characterized_flows_openlca: dict = {}
+
+for m in bw2data.methods:
+    for n in bw2data.Method(m).load():
+        characterized_flows_openlca[n[0]]: float = n[1]
+
+# Initialize variables
+biosphere_from_openLCA: dict = {}
+df_biosphere_from_openLCA: list[dict] = []
+
+# Loop through each potential flow
+for m in biosphere_flows_from_openLCA:
+    
+    ID: tuple[str, str] = (m["database"], m["code"])
+    in_ecoinvent_database: bool = flows_in_ecoinvent_openlca.get(ID) is not None
+    is_characterized: bool = characterized_flows_openlca.get(ID) is not None
+    
+    if ID not in biosphere_from_openLCA:
+        biosphere_from_openLCA[ID] = True
+        df_biosphere_from_openLCA += [{**m,
+                                       "is_characterized_in_at_least_one_LCIA_method": is_characterized,
+                                       "is_used_in_ecoinvent_database": in_ecoinvent_database}]
+
+# Create and write dataframe
+df_biosphere_flows_from_openLCA: pd.DataFrame = pd.DataFrame(df_biosphere_from_openLCA)
+df_biosphere_flows_from_openLCA.to_excel(output_path / "biosphere_flows_from_openLCA.xlsx")
+
+# Free up memory
+del ecoinvent_db_openlca
 
 
 #%% Import ecoinvent data from ecoinvent XML setup
@@ -735,6 +915,40 @@ print()
 biosphere_flows_from_xml_elementary_exchanges: list[dict] = create_XML_biosphere_from_elmentary_exchanges_file(filepath_ElementaryExchanges = LCIA_XML_elementary_exchanges_filepath_temp,
                                                                                                                biosphere_db_name = biosphere_db_name_xml)
 
+# Create biosphere from XML LCI data
+biosphere_flows_from_XML_LCI_data: list[dict] = create_XML_biosphere_from_LCI(db = ecoinvent_db_xml,
+                                                                              biosphere_db_name = biosphere_db_name_xml)
+
+
+# Read excel file containing the LCIA methods from ecoinvent
+df_LCIA_methods_ecoinvent: pd.DataFrame = pd.read_excel(LCIA_XML_filepath, sheet_name = LCIA_XML_sheetname)
+
+# Create a dict with biosphere flows that are not characterized in any of the ecoinvent LCIA methods
+not_characterized_flows_xml: dict = elementary_flows_that_are_not_used_in_XML_methods(elementary_flows = biosphere_flows_from_XML_LCI_data, method_df = df_LCIA_methods_ecoinvent)
+
+# Create a dict with bioshere flows that appear at least once in the ecoinvent database
+flows_in_ecoinvent_xml: dict = {m["code"]: m for m in biosphere_flows_from_XML_LCI_data}
+
+# Initialize variables
+biosphere_from_XML: dict = {}
+df_biosphere_from_XML: list[dict] = []
+
+# Loop through each potential flow
+for m in biosphere_flows_from_xml_elementary_exchanges + biosphere_flows_from_XML_LCI_data:
+    
+    ID: tuple[str, str] = (m["database"], m["code"])
+    in_ecoinvent_database: bool = flows_in_ecoinvent_xml.get(m["code"]) is not None
+    is_characterized: bool = not (not_characterized_flows_xml.get(ID) is not None)
+    
+    if ID not in biosphere_from_XML:
+        biosphere_from_XML[ID] = m
+        df_biosphere_from_XML += [{**m,
+                                   "is_characterized_in_at_least_one_LCIA_method": is_characterized,
+                                   "is_used_in_ecoinvent_database": in_ecoinvent_database}]
+
+# Write biosphere from XML as dataframe
+pd.DataFrame(df_biosphere_from_XML).to_excel(output_path / "biosphere_flows_from_XML.xlsx")
+
 # Delete biosphere database from XML if already existing
 if biosphere_db_name_xml in bw2data.databases:
     print("\n------- Delete database: " + biosphere_db_name_xml)
@@ -742,7 +956,7 @@ if biosphere_db_name_xml in bw2data.databases:
 
 # Register the XML biosphere database
 print("\n-----------Write database: " + biosphere_db_name_xml)
-bw2data.Database(biosphere_db_name_xml).write({(m["database"], m["code"]): m for m in biosphere_flows_from_xml_elementary_exchanges})
+bw2data.Database(biosphere_db_name_xml).write(biosphere_from_XML)
 
 # Link biosphere flows to imported ecoinvent biosphere (from XML files)
 ecoinvent_db_xml.apply_strategy(partial(link.link_biosphere_flows_externally,
@@ -778,7 +992,7 @@ print("\n-----------Write methods from ecoinvent Excel")
 register_XML_LCIA_methods(methods = xml_lcia_methods)
 
 # Free up memory
-del ecoinvent_db_xml, xml_lcia_methods, biosphere_flows_from_xml_elementary_exchanges
+del ecoinvent_db_xml, xml_lcia_methods
 
 
 
@@ -790,136 +1004,213 @@ ecoinvent_db_xml_migrated: bw2io.importers.ecospold2.SingleOutputEcospold2Import
                                                                                                                 db_process_type_name = "unit",
                                                                                                                 verbose = True)
 
-# Create biosphere from XML LCI data
-biosphere_flows_from_XML_LCI_data: list[dict] = create_XML_biosphere_from_LCI(db = ecoinvent_db_xml_migrated,
-                                                                              biosphere_db_name = biosphere_db_name_simapro)
-
-# Read excel file containing the LCIA methods from ecoinvent
-df_LCIA_methods_ecoinvent: pd.DataFrame = pd.read_excel(LCIA_XML_filepath, sheet_name = LCIA_XML_sheetname)
-
-# Create a list with biosphere flows that are not used in any of the ecoinvent methods
-not_used_flows: dict = elementary_flows_that_are_not_used_in_XML_methods(elementary_flows = biosphere_flows_from_XML_LCI_data, method_df = df_LCIA_methods_ecoinvent)
-
-# Write dataframe of flows that are not used
-pd.DataFrame(list(not_used_flows.values())).to_excel(output_path / filename_biosphere_flows_not_specified_in_XML_methods, index = None)
-
-# Exclude the flows that are not used, those do not need to be migrated
-biosphere_flows_from_XML_used: list[dict] = [m for m in biosphere_flows_from_XML_LCI_data if (m["database"], m["code"]) not in not_used_flows]
-
-# Create the JSON object to be written
-biosphere_flows_from_XML_used_json: dict = json.dumps({idx: m for idx, m in enumerate(biosphere_flows_from_XML_used)}, indent = 4)
-
-# Write the unlinked biosphere data dictionary to a JSON file
-with open(output_path / ("biosphere_flows_from_XML.json"), "w") as outfile:
-    outfile.write(biosphere_flows_from_XML_used_json)
-
-# Create the biosphere from registered biosphere database (here from SimaPro)
-biosphere_flows_from_SimaPro: list[dict] = [dict(m) for m in bw2data.Database(biosphere_db_name_simapro)]
-
-# Create the JSON object to be written
-biosphere_flows_from_SimaPro_json: dict = json.dumps({idx: dict(m) for idx, m in enumerate(biosphere_flows_from_SimaPro)}, indent = 4)
-
-# Write the unlinked biosphere data dictionary to a JSON file
-with open(output_path / ("biosphere_flows_from_SimaPro.json"), "w") as outfile:
-    outfile.write(biosphere_flows_from_SimaPro_json)
-    
-# Free up memory
-del biosphere_flows_from_SimaPro_json, biosphere_flows_from_XML_used_json
 
 #%% Harmonize biospheres and create migration JSON
 
-# Load dataframe with manually checked biosphere flows
-manually_checked_SBERT_biosphere_names: pd.DataFrame = pd.read_excel(LCI_ecoinvent_xml_folderpath / filename_SBERT_biosphere_names_validated)
+datasets_ecoinvent_simapro = {m["code"]: m for m in bw2data.Database(ecoinvent_db_name_simapro)}
+datasets_ecoinvent_xml = {m["code"]: m for m in bw2data.Database(ecoinvent_db_name_xml)}
 
-# Harmonize the two biospheres
-biosphere_harmonization: dict = create_harmonized_biosphere_migration(biosphere_flows_1 = biosphere_flows_from_XML_used,
-                                                                      biosphere_flows_2 = biosphere_flows_from_SimaPro,
-                                                                      manually_checked_SBERTs = manually_checked_SBERT_biosphere_names)
+ecoinvent_xml_code_to_simapro_code_mapping: dict = {m["activity_code"] + "_" + m["reference_product_code"]: m["code"] for m in bw2data.Database(ecoinvent_db_name_simapro) if m["activity_code"] is not None and m["reference_product_code"] is not None}
 
-# Write excels
-pd.DataFrame([{**{"FROM_" + k: v for k, v in FROM.items()}, **{"TO_" + k: v for k, v in TO.items()}}for FROM, TO in biosphere_harmonization["successfully_migrated_biosphere_flows"]]).to_excel(output_path / "biosphere_flows_successfully_migrated.xlsx")
-pd.DataFrame([{**{"FROM_" + k: v for k, v in FROM.items()}}for FROM, _ in biosphere_harmonization["unsuccessfully_migrated_biosphere_flows"]]).to_excel(output_path / "biosphere_flows_unuccessfully_migrated.xlsx")
-pd.DataFrame(biosphere_harmonization["SBERT_to_map"]).to_excel(output_path / "biosphere_flows_SBERT_to_map.xlsx")
+reengineered_mapping: list[dict] = []
 
-# Retrieve the biosphere harmonization dictionary
-biosphere_migration_data: dict = biosphere_harmonization["biosphere_migration"]
+for code, ds in hp.progressbar(datasets_ecoinvent_xml.items()):
+    
+    code_simapro = ecoinvent_xml_code_to_simapro_code_mapping[code]
+    ds_other = datasets_ecoinvent_simapro.get(code_simapro)
+    
+    if ds_other is None:
+        continue
+    
+    FROM_act: dict = {"FROM_activity_database": ds_other["database"],
+                      "FROM_activity_code": ds_other["code"],
+                      }
+    
+    temp_mapping: dict = {}
+    
+    for m in ds_other.exchanges():
+        
+        if m["type"] != "biosphere":
+            continue
+        
+        amount = m["amount"]
+        
+        if temp_mapping.get(amount) is not None:
+            del temp_mapping[amount]
+        
+        else:
+            temp_mapping[amount] = m.as_dict()
+        
+    
+    for exc in ds.exchanges():
+        
+        if exc["type"] != "biosphere":
+            continue
+        
+        amount = exc["amount"]
+        matched = temp_mapping.get(amount)
+        
+        FROM_flow: dict = {"FROM_flow_database": exc["input"][0],
+                           "FROM_flow_code": exc["input"][1],
+                           "FROM_flow_name": exc["name"],
+                           "FROM_flow_SimaPro_name": exc["SimaPro_name"],
+                           "FROM_flow_categories": exc["categories"],
+                           "FROM_flow_top_category": exc["top_category"],
+                           "FROM_flow_sub_category": exc["sub_category"],
+                           "FROM_flow_SimaPro_categories": exc["SimaPro_categories"],
+                           "FROM_flow_location": exc["location"],
+                           "FROM_flow_unit": exc["unit"],
+                           "FROM_flow_SimaPro_unit": exc["SimaPro_unit"]}
+        
+        if matched is not None:
+            
+            TO_flow: dict = {"TO_flow_database": matched["input"][0],
+                             "TO_flow_code": matched["input"][1],
+                             "TO_flow_name": matched["name"],
+                             "TO_flow_SimaPro_name": matched["SimaPro_name"],
+                             "TO_flow_categories": matched["categories"],
+                             "TO_flow_top_category": matched["top_category"],
+                             "TO_flow_sub_category": matched["sub_category"],
+                             "TO_flow_SimaPro_categories": matched["SimaPro_categories"],
+                             "TO_flow_location": matched["location"],
+                             "TO_flow_unit": matched["unit"],
+                             "TO_flow_SimaPro_unit": matched["SimaPro_unit"]}
+            
+            multiplier: dict = {"multiplier": float(1)}
+            
+            reengineered_mapping += [{**FROM_act,
+                                      **FROM_flow,
+                                      **TO_flow,
+                                      **multiplier}]
+            
+        else:
+            reengineered_mapping += [{**FROM_act,
+                                      **FROM_flow}]
+
+pd.DataFrame(reengineered_mapping).to_csv(output_path / "reengineered_biosphere_mapping.csv")
+
+# Import biosphere migration excel
+df_biosphere_migration: pd.DataFrame = pd.read_excel(filepath_biosphere_migration_excel_data)
+df_biosphere_migration.columns = [m.replace("_flow", "") for m in df_biosphere_migration.columns]
+df_biosphere_migration["FROM_type"] = "biosphere"
+df_biosphere_migration["TO_categories"] = df_biosphere_migration["TO_categories"].apply(ast.literal_eval)
+df_biosphere_migration["TO_SimaPro_categories"] = df_biosphere_migration["TO_SimaPro_categories"].apply(ast.literal_eval)
+cols_to_keep: list = [m for m in df_biosphere_migration.columns if ("TO_" in m or m in ["multiplier", "FROM_type", "FROM_code"]) and m not in ["TO_database"]]
+
+# Create the structured migration dictionary from the excel file
+biosphere_migration_data = create_structured_migration_dictionary_from_excel(df_biosphere_migration[cols_to_keep])
 
 # Create the JSON object to be written
 biosphere_migration_data_in_json_format = json.dumps(biosphere_migration_data, indent = 3)
 
 # Write the biosphere dictionary to a JSON file
-with open(filepath_biosphere_migration_data, "w") as outfile:
+with open(filepath_biosphere_migration_json_data, "w") as outfile:
    outfile.write(biosphere_migration_data_in_json_format)
 
 # Free up memory
-del biosphere_harmonization, biosphere_migration_data, biosphere_migration_data_in_json_format
+del biosphere_migration_data, biosphere_migration_data_in_json_format
 
-aaa = [m for m in biosphere_flows_from_SimaPro if "Water" in m["name"] and m["top_category"] == "water" and m["location"] == "GLO" and "ground" in m["sub_category"]]
 
-#%% Remove unused flows
-def remove_unused_biosphere_flows(db):
-    for ds in db:
-        ds["exchanges"]: list = [m for m in ds["exchanges"] if not (m["type"] == "biosphere" and (biosphere_db_name_simapro, m["code"]) in not_used_flows)]
-    return db
+#%% Randonneur migration report
+from collections import Counter
 
-# Apply strategy and remove unused flows
-ecoinvent_db_xml_migrated.apply_strategy(remove_unused_biosphere_flows)
+def migration_report(
+    graph: list[dict],
+    migrations: dict,
+    fields: list[str],
+    mapping: dict | None = None,
+    edges_label: str = "exchanges",
+    edge_filter=None,
+    verbs: tuple[str, ...] = ("replace", "disaggregate"),
+    case_sensitive: bool = False,
+) -> dict:
+    """Count which edges a randonneur migration will change. Run BEFORE migrate_edges."""
+    rename = (mapping or {}).get("source", {})
 
-# The amount of XML biosphere flows should be the same as in the statistics
-ecoinvent_db_xml_migrated.statistics()
+    def norm(value):
+        return value.lower() if isinstance(value, str) and not case_sensitive else value
 
-#%% Replace the XML code with the one from SimaPro
-# def replace_XML_code_field_with_SimaPro_code(XML_db):
-    
-#     # Create a mapping file from activity and reference product codes that are found in the ecoinvent SimaPro database
-#     mapping: dict = {m["activity_code"] + "_" + m["reference_product_code"]: m["code"] for m in ecoinvent_db_simapro if m["activity_code"] is not None and m["reference_product_code"] is not None}
-    
-#     # Initialize counter
-#     counter: int = 0
-    
-#     # Loop through each inventory from the XML database
-#     for ds in XML_db:
-        
-#         # Try to find the corresponding SimaPro code using the mapping created beforehand
-#         new_code: (str | None) = mapping.get(ds["code"])
-        
-#         # Go to next if no new code was found
-#         if new_code is None:
-#             continue
-        
-#         # Update the code field
-#         ds["code"]: str = new_code
-        
-#         # Increase counter
-#         counter += 1
-        
-#         # Loop through the exchanges to update the production exchange as well
-#         for exc in ds["exchanges"]:
-            
-#             # If the current exchange is not of type production, continue
-#             if exc["type"] != "production":
-#                 continue
-            
-#             # Update code and input fields
-#             exc["code"]: str = new_code
-#             exc["input"]: tuple = (ds["database"], new_code)
-    
-#     # Print how many codes were changed
-#     print("{} from {} code(s) were updated with the respective SimaPro code".format(counter, len(XML_db)))
-    
-#     return XML_db
+    def key(obj: dict) -> tuple:
+        return tuple(norm(obj.get(field)) for field in fields)
 
-# # Apply strategy and update the code of XML inventories with the respecting code from SimaPro inventories
-# ecoinvent_db_xml_migrated.apply_strategy(replace_XML_code_field_with_SimaPro_code)
+    sources = {}
+    for verb in verbs:
+        for entry in migrations.get(verb, []):
+            source = {rename.get(k, k): v for k, v in entry["source"].items()}
+            sources.setdefault(key(source), verb)
+
+    matched_edges = Counter()
+    matched_unique = {verb: set() for verb in verbs}
+    for node in graph:
+        for edge in node.get(edges_label, []):
+            if edge_filter and not edge_filter(edge):
+                continue
+            verb = sources.get(key(edge))
+            if verb:
+                matched_edges[verb] += 1
+                matched_unique[verb].add(key(edge))
+
+    return {
+        verb: {"edges": matched_edges[verb], "unique_exchanges": len(matched_unique[verb])}
+        for verb in verbs
+    }
+
+
 
 #%% Migrate biosphere flows and register ecoinvent XML database
 
-# Apply biosphere migration
-ecoinvent_db_xml_migrated.apply_strategy(partial(migrate_from_json_file,
-                                                 json_migration_filepath = filepath_biosphere_migration_data,
-                                                 migrate_activities = False,
-                                                 migrate_exchanges = True),
-                                         verbose = True)
+# # Apply biosphere migration
+# ecoinvent_db_xml_migrated.apply_strategy(partial(migrate_from_json_file,
+#                                                  json_migration_filepath = filepath_biosphere_migration_json_data,
+#                                                  migrate_activities = False,
+#                                                  migrate_exchanges = True),
+#                                          verbose = True)
+
+dp_bio, warnings_bio = build_datapackage_bio(
+    input_path = filepath_biosphere_migration_excel_data,
+    name = "rn_BIO",
+    target_id = ecoinvent_db_name_xml_migrated,
+    source_id = "ecoinvent-biosphere",
+    contributors = None
+)
+write_outputs_bio(dp_bio, output_dir = output_path / "rn_BIO")
+
+fp_bio_mapping_rn: pathlib.Path = output_path / "rn_BIO" / "rn_BIO.json"
+rn_biosphere_migrations = json.loads(fp_bio_mapping_rn.read_text(encoding = "utf-8"))
+
+for el in rn_biosphere_migrations["replace"]:
+    source: dict = el["source"]
+    target: dict = el["target"]
+    
+    for k1, v1 in source.items():
+        if isinstance(v1, list):
+            source[k1] = tuple(v1)
+            
+    for k2, v2 in target.items():
+        if isinstance(v2, list):
+            target[k2] = tuple(v2)
+            
+    
+bio_migration_report = migration_report(
+    ecoinvent_db_xml_migrated.data,
+    rn_biosphere_migrations,
+    fields = ["name", "categories", "unit", "location"],
+    edge_filter=lambda exc: exc.get("type") == "biosphere"
+)
+
+
+ecoinvent_db_xml_migrated.data = rn.migrate_edges(
+    graph = ecoinvent_db_xml_migrated.data,
+    migrations = rn_biosphere_migrations,
+    config = rn.MigrationConfig(
+        fields = ["name", "categories", "unit", "location"],
+        edges_label = "exchanges",
+        edge_filter = lambda exc: exc.get("type") == "biosphere",
+        verbs = ["replace", "disaggregate"],
+        verbose = True
+    )
+)
+
 
 ecoinvent_db_xml_migrated.apply_strategy(partial(link.remove_linking,
                                                  production_exchanges = True,
@@ -985,20 +1276,21 @@ del ecoinvent_db_xml_migrated
 
 
 #%% Create correspondence mapping
-correspondence_files_and_versions: list[tuple] = [("Correspondence-File-v3.1-v3.2.xlsx", (3, 1), (3, 2)),
-                                                  ("Correspondence-File-v3.2-v3.3.xlsx", (3, 2), (3, 3)),
-                                                  ("Correspondence-File-v3.3-v3.4.xlsx", (3, 3), (3, 4)),
-                                                  ("Correspondence-File-v3.4-v3.5.xlsx", (3, 4), (3, 5)),
-                                                  ("Correspondence-File-v3.5-v3.6.xlsx", (3, 5), (3, 6)),
-                                                  ("Correspondence-File-v3.6-v3.7.1.xlsx", (3, 6), (3, 7, 1)),
-                                                  ("Correspondence-File-v3.7.1-v3.8.xlsx", (3, 7, 1), (3, 8)),
-                                                  ("Correspondence-File-v3.8-v3.9.1.xlsx", (3, 8), (3, 9, 1)),
-                                                  ("Correspondence-File-v3.8-v3.9.xlsx", (3, 8), (3, 9)),
-                                                  ("Correspondence-File-v3.9.1-v3.10.xlsx", (3, 9, 1), (3, 10)),
-                                                  ("Correspondence-File-v3.10.1-v3.11.xlsx", (3, 10, 1), (3, 11)),
-                                                  ("Correspondence-File-v3.10-v3.10.1.xlsx", (3, 10), (3, 10, 1)),
-                                                  ("Correspondence-File-v3.11-v3.12.xlsx", (3, 11), (3, 12)),
-                                                  ]
+correspondence_files_and_versions: list[tuple] = [
+    ("Correspondence-File-v3.1-v3.2.xlsx", (3, 1), (3, 2)),
+    ("Correspondence-File-v3.2-v3.3.xlsx", (3, 2), (3, 3)),
+    ("Correspondence-File-v3.3-v3.4.xlsx", (3, 3), (3, 4)),
+    ("Correspondence-File-v3.4-v3.5.xlsx", (3, 4), (3, 5)),
+    ("Correspondence-File-v3.5-v3.6.xlsx", (3, 5), (3, 6)),
+    ("Correspondence-File-v3.6-v3.7.1.xlsx", (3, 6), (3, 7, 1)),
+    ("Correspondence-File-v3.7.1-v3.8.xlsx", (3, 7, 1), (3, 8)),
+    ("Correspondence-File-v3.8-v3.9.1.xlsx", (3, 8), (3, 9, 1)),
+    ("Correspondence-File-v3.8-v3.9.xlsx", (3, 8), (3, 9)),
+    ("Correspondence-File-v3.9.1-v3.10.xlsx", (3, 9, 1), (3, 10)),
+    ("Correspondence-File-v3.10.1-v3.11.xlsx", (3, 10, 1), (3, 11)),
+    ("Correspondence-File-v3.10-v3.10.1.xlsx", (3, 10), (3, 10, 1)),
+    ("Correspondence-File-v3.11-v3.12.xlsx", (3, 11), (3, 12)),
+]
 
 # Create correspondence object
 correspondence_obj: Correspondence = Correspondence(ecoinvent_model_type = "cutoff")
@@ -1016,6 +1308,7 @@ correspondence_standardized_df.to_excel(output_path / "correspondence_files_stan
 
 #%% Specify the activities that can be mapped to
 activities_to_migrate_to: list[dict] = [m.as_dict() for m in bw2data.Database(ecoinvent_db_name_xml_migrated)]
+# activities_to_migrate_to: list[dict] = [m.as_dict() for m in bw2data.Database(ecoinvent_db_name_xml)]
 
 # Initialize the activity harmonization class
 ah: ActivityHarmonization = ActivityHarmonization()
@@ -1291,21 +1584,6 @@ utils.add_unlinked_flows_to_biosphere_database(db = agribalyse_db_updated_simapr
 print("\n------- Statistics")
 agribalyse_db_updated_simapro.statistics()
 
-#####################################################
-# COPYING FROM BACKGROUND IS TOO RESOURCE-INTENSIVE #
-#####################################################
-# Make a copy of the Agribalyse database as database object
-# agribalyse_db_updated_simapro: bw2io.importers.base_lci.LCIImporter = bw2io.importers.base_lci.LCIImporter(agribalyse_db_name_updated_simapro)
-# agribalyse_db_updated_simapro_data: list[dict] = copy.deepcopy([{**ds.as_dict(), **{"exchanges": [exc.as_dict() for exc in ds.exchanges()]}} for ds in bw2data.Database(agribalyse_db_name_simapro)])
-# agribalyse_db_updated_simapro.data: list[dict] = copy.deepcopy(agribalyse_db_updated_simapro_data)
-
-# Rename the database with the new name
-# agribalyse_db_updated_simapro.apply_strategy(partial(change_database_name,
-#                                                      new_db_name = agribalyse_db_name_updated_simapro,
-#                                                      ))
-#####################################################
-# COPYING FROM BACKGROUND IS TOO RESOURCE-INTENSIVE #
-#####################################################
 
 # We first extract all the IDs of the exchanges
 agribalyse_exchanges_to_migrate_to_ecoinvent_IDs: set[tuple] = {exc["input"] for ds in copy.deepcopy(list(agribalyse_db_updated_simapro)) for exc in ds["exchanges"] if exc["type"] not in ["production", "biosphere"] and exc.get("is_ecoinvent", False)}
@@ -1369,6 +1647,7 @@ with open(filepath_AGB_background_ei_migration_data, "w") as outfile:
 # Free up memory
 del agribalyse_ah, agribalyse_exchanges_to_migrate_to_ecoinvent, AGB_background_ei_migration, AGB_background_ei_migration_in_json_format
 
+
 #%% Update the ecoinvent background activities in the Agribalyse database from v3.9.1 to v3.12 and register database
 agribalyse_db_updated_simapro.apply_strategy(partial(link.remove_linking,
                                                      production_exchanges = False,
@@ -1376,12 +1655,47 @@ agribalyse_db_updated_simapro.apply_strategy(partial(link.remove_linking,
                                                      technosphere_exchanges = True,
                                                      biosphere_exchanges = False), verbose = True)
 
-# Apply activity migration
-agribalyse_db_updated_simapro.apply_strategy(partial(migrate_from_json_file,
-                                                     json_migration_filepath = filepath_AGB_background_ei_migration_data,
-                                                     migrate_activities = False,
-                                                     migrate_exchanges = True),
-                                             verbose = True)
+fp_tech_mapping_AGB: pathlib.Path = output_path / "technosphere_mapping_AGB.xlsx"
+pd.DataFrame(agribalyse_successful).to_excel(fp_tech_mapping_AGB.parent / "technosphere_mapping_AGB.xlsx")
+
+dp_agb, warnings_agb = build_datapackage_tech(
+    input_path = fp_tech_mapping_AGB,
+    name = "rn_AGB",
+    target_id = ecoinvent_db_name_xml_migrated,
+    source_id = "agribalyse-3.9.1-ecoinvent-copies",
+    contributors = None
+)
+write_outputs_tech(dp_agb, output_path / "rn_AGB")
+
+fp_tech_mapping_AGB_rn: pathlib.Path = output_path / "rn_AGB" / "rn_AGB.json"
+rn_agribalyse_migrations = json.loads(fp_tech_mapping_AGB_rn.read_text(encoding = "utf-8"))
+
+agb_migration_report = migration_report(
+    agribalyse_db_updated_simapro.data,
+    rn_agribalyse_migrations,
+    fields = ["SimaPro_name", "unit"],
+    edge_filter=lambda exc: exc.get("type") == "technosphere"
+)
+
+agribalyse_db_updated_simapro.data = rn.migrate_edges(
+    graph = agribalyse_db_updated_simapro.data,
+    migrations = rn_agribalyse_migrations,
+    config = rn.MigrationConfig(
+        fields = ["SimaPro_name", "unit"],
+        edges_label = "exchanges",
+        edge_filter = lambda exc: exc.get("type") == "technosphere",
+        verbs = ["replace", "disaggregate"],
+        verbose = True,
+    )
+)
+
+
+# # Apply activity migration
+# agribalyse_db_updated_simapro.apply_strategy(partial(migrate_from_json_file,
+#                                                      json_migration_filepath = filepath_AGB_background_ei_migration_data,
+#                                                      migrate_activities = False,
+#                                                      migrate_exchanges = True),
+#                                              verbose = True)
 
 # Link to ecoinvent externally
 agribalyse_db_updated_simapro.apply_strategy(partial(link.link_activities_externally,
@@ -1515,12 +1829,47 @@ wfldb_db_updated_simapro.apply_strategy(partial(link.remove_linking,
                                                 technosphere_exchanges = True,
                                                 biosphere_exchanges = False), verbose = True)
 
-# Apply activity migration
-wfldb_db_updated_simapro.apply_strategy(partial(migrate_from_json_file,
-                                                json_migration_filepath = filepath_WFLDB_background_ei_migration_data,
-                                                migrate_activities = False,
-                                                migrate_exchanges = True),
-                                        verbose = True)
+fp_tech_mapping_WFLDB: pathlib.Path = output_path / "technosphere_mapping_WFLDB.xlsx"
+pd.DataFrame(wfldb_successful).to_excel(fp_tech_mapping_WFLDB.parent / "technosphere_mapping_WFLDB.xlsx")
+
+dp_wfldb, warnings_wfldb = build_datapackage_tech(
+    input_path = fp_tech_mapping_WFLDB,
+    name = "rn_WFLDB",
+    target_id = ecoinvent_db_name_xml_migrated,
+    source_id = "worldfoodlca-3.5-ecoinvent-copies",
+    contributors = None
+)
+write_outputs_tech(dp_wfldb, output_path / "rn_WFLDB")
+
+fp_tech_mapping_WFLDB_rn: pathlib.Path = output_path / "rn_WFLDB" / "rn_WFLDB.json"
+rn_wfldb_migrations = json.loads(fp_tech_mapping_WFLDB_rn.read_text(encoding = "utf-8"))
+
+wfldb_migration_report = migration_report(
+    wfldb_db_updated_simapro.data,
+    rn_wfldb_migrations,
+    fields = ["SimaPro_name", "unit"],
+    edge_filter=lambda exc: exc.get("type") == "technosphere"
+)
+
+wfldb_db_updated_simapro.data = rn.migrate_edges(
+    graph = wfldb_db_updated_simapro.data,
+    migrations = rn_wfldb_migrations,
+    config = rn.MigrationConfig(
+        fields = ["SimaPro_name", "unit"],
+        edges_label = "exchanges",
+        edge_filter = lambda exc: exc.get("type") == "technosphere",
+        verbs = ["replace", "disaggregate"],
+        verbose = True
+    )
+)
+
+
+# # Apply activity migration
+# wfldb_db_updated_simapro.apply_strategy(partial(migrate_from_json_file,
+#                                                 json_migration_filepath = filepath_WFLDB_background_ei_migration_data,
+#                                                 migrate_activities = False,
+#                                                 migrate_exchanges = True),
+#                                         verbose = True)
 
 # Link to ecoinvent externally
 wfldb_db_updated_simapro.apply_strategy(partial(link.link_activities_externally,
@@ -1663,12 +2012,46 @@ salca_db_updated_simapro.apply_strategy(partial(link.remove_linking,
                                                 technosphere_exchanges = True,
                                                 biosphere_exchanges = False), verbose = True)
 
-# Apply activity migration
-salca_db_updated_simapro.apply_strategy(partial(migrate_from_json_file,
-                                                json_migration_filepath = filepath_SALCA_background_ei_migration_data,
-                                                migrate_activities = False,
-                                                migrate_exchanges = True),
-                                        verbose = True)
+fp_tech_mapping_SALCA: pathlib.Path = output_path / "technosphere_mapping_SALCA.xlsx"
+pd.DataFrame(salca_successful).to_excel(fp_tech_mapping_SALCA.parent / "technosphere_mapping_SALCA.xlsx")
+
+dp_salca, warnings_salca = build_datapackage_tech(
+    input_path = fp_tech_mapping_SALCA,
+    name = "rn_SALCA",
+    target_id = ecoinvent_db_name_xml_migrated,
+    source_id = "salca-3.11-ecoinvent-copies",
+    contributors = None
+)
+write_outputs_tech(dp_salca, output_path / "rn_SALCA")
+
+fp_tech_mapping_SALCA_rn: pathlib.Path = output_path / "rn_SALCA" / "rn_SALCA.json"
+rn_salca_migrations = json.loads(fp_tech_mapping_SALCA_rn.read_text(encoding = "utf-8"))
+
+salca_migration_report = migration_report(
+    salca_db_updated_simapro.data,
+    rn_salca_migrations,
+    fields = ["SimaPro_name", "unit"],
+    edge_filter=lambda exc: exc.get("type") == "technosphere"
+)
+
+salca_db_updated_simapro.data = rn.migrate_edges(
+    graph = salca_db_updated_simapro.data,
+    migrations = rn_salca_migrations,
+    config = rn.MigrationConfig(
+        fields = ["SimaPro_name", "unit"],
+        edges_label = "exchanges",
+        edge_filter = lambda exc: exc.get("type") == "technosphere",
+        verbs = ["replace", "disaggregate"],
+        verbose = True
+    )
+)
+
+# # Apply activity migration
+# salca_db_updated_simapro.apply_strategy(partial(migrate_from_json_file,
+#                                                 json_migration_filepath = filepath_SALCA_background_ei_migration_data,
+#                                                 migrate_activities = False,
+#                                                 migrate_exchanges = True),
+#                                         verbose = True)
 
 # Link to ecoinvent and wfldb externally
 salca_db_updated_simapro.apply_strategy(partial(link.link_activities_externally,
@@ -1810,12 +2193,58 @@ agrifootprint_db_updated_simapro.apply_strategy(partial(link.remove_linking,
                                                         technosphere_exchanges = True,
                                                         biosphere_exchanges = False), verbose = True)
 
-# Apply activity migration
-agrifootprint_db_updated_simapro.apply_strategy(partial(migrate_from_json_file,
-                                                        json_migration_filepath = filepath_AGF_background_ei_migration_data,
-                                                        migrate_activities = False,
-                                                        migrate_exchanges = True),
-                                        verbose = True)
+fp_tech_mapping_AGF: pathlib.Path = output_path / "technosphere_mapping_AGF.xlsx"
+pd.DataFrame(agrifootprint_successful).to_excel(fp_tech_mapping_AGF.parent / "technosphere_mapping_AGF.xlsx")
+
+dp_agf, warnings_agf = build_datapackage_tech(
+    input_path = fp_tech_mapping_AGF,
+    name = "rn_AGF",
+    target_id = ecoinvent_db_name_xml_migrated,
+    source_id = "agrifootprint-3.10.1-ecoinvent-copies",
+    contributors = None
+)
+write_outputs_tech(dp_agf, output_path / "rn_AGF")
+
+fp_tech_mapping_AGF_rn: pathlib.Path = output_path / "rn_AGF" / "rn_AGF.json"
+rn_agf_migrations = json.loads(fp_tech_mapping_AGF_rn.read_text(encoding = "utf-8"))
+
+agf_migration_report = migration_report(
+    agrifootprint_db_updated_simapro.data,
+    rn_agf_migrations,
+    fields = ["SimaPro_name", "unit"],
+    edge_filter=lambda exc: exc.get("type") == "technosphere"
+)
+
+agrifootprint_db_updated_simapro.data = rn.migrate_edges(
+    graph = agrifootprint_db_updated_simapro.data,
+    migrations = rn_agf_migrations,
+    config = rn.MigrationConfig(
+        fields = ["SimaPro_name", "unit"],
+        edges_label = "exchanges",
+        edge_filter = lambda exc: exc.get("type") == "technosphere",
+        verbs = ["replace", "disaggregate"],
+        verbose = True
+    )
+)
+
+agrifootprint_db_updated_simapro.data = rn.migrate_edges(
+    graph = agrifootprint_db_updated_simapro.data,
+    migrations = rn_agf_migrations,
+    config = rn.MigrationConfig(
+        fields = ["SimaPro_name", "unit"],
+        edges_label = "exchanges",
+        edge_filter = lambda exc: exc.get("type") == "substitution",
+        verbs = ["replace", "disaggregate"],
+        verbose = True
+    )
+)
+
+# # Apply activity migration
+# agrifootprint_db_updated_simapro.apply_strategy(partial(migrate_from_json_file,
+#                                                         json_migration_filepath = filepath_AGF_background_ei_migration_data,
+#                                                         migrate_activities = False,
+#                                                         migrate_exchanges = True),
+#                                         verbose = True)
 
 # Link to ecoinvent externally
 agrifootprint_db_updated_simapro.apply_strategy(partial(link.link_activities_externally,
@@ -1869,20 +2298,19 @@ del agrifootprint_db_updated_simapro
 pd.DataFrame(successfully_migrated).to_excel(output_path / "background_ei_flows_successfully_migrated.xlsx")
 pd.DataFrame(unsuccessfully_migrated).to_excel(output_path / "background_ei_flows_unsuccessfully_migrated.xlsx")
 
-# see = [(m["name"], m["location"]) for m in bw2data.Database(ecoinvent_db_name_xml_migrated) if "Chemical, organic" in m["name"]]
-# print(see)
-
 #%% Run LCA calculation
 
 # Methods to use for the LCA calculation
 simapro_EF_LCIA_name: str = "Environmental Footprint v3.1"
 ecoinvent_EF_LCIA_name: str = "EF v3.1"
+openlca_EF_LCIA_name: str = "EF v3.1 (openLCA)"
 simapro_methods: list[tuple[str]] = [m for m in bw2data.methods if m[0] == simapro_EF_LCIA_name]
 ecoinvent_methods: list[tuple[str]] = [m for m in bw2data.methods if m[0] == ecoinvent_EF_LCIA_name]
+openlca_methods: list[tuple[str]] = [m for m in bw2data.methods if m[0] == openlca_EF_LCIA_name]
 methods_all: list[tuple] = list(bw2data.methods)
 
 # Check if all specified methods are registered in the Brightway background
-for method in simapro_methods + ecoinvent_methods:
+for method in simapro_methods + ecoinvent_methods + openlca_methods:
     error: bool = False
     if method not in bw2data.methods:
         error: bool = True
@@ -1892,6 +2320,47 @@ for method in simapro_methods + ecoinvent_methods:
 if error:
     raise ValueError("Unregistered methods detected.")
 
+
+#%% Calculation 1
+
+filename_to_db_name_and_methods_mapping: dict[str, str] = {
+    "LCA_results_ecoinvent_simapro": (ecoinvent_db_name_simapro, simapro_methods),
+    "LCA_results_ecoinvent_simapro_unreg": (ecoinvent_db_name_simapro_unreg, simapro_methods),
+    "LCA_results_ecoinvent_xml": (ecoinvent_db_name_xml, ecoinvent_methods),
+    "LCA_results_ecoinvent_openlca": (ecoinvent_db_name_openlca, openlca_methods),
+    "LCA_results_ecoinvent_xml_migrated": (ecoinvent_db_name_xml_migrated, simapro_methods)
+}
+
+dfs_impacts: dict[str, list[dict]] = {}
+
+for filename, (db_name, methods) in filename_to_db_name_and_methods_mapping.items():
+    print(filename)
+    
+    df_impacts: pd.DataFrame = calculate_all_impacts(
+        db_name,
+        methods = methods,
+        activity_fields = {
+            "Activity_name": "name",
+            "Activity_SimaPro_name": "SimaPro name",
+            "Activity_categories": "categories",
+            "Activity_unit": "unit",
+            "Activity_location": "location"
+        }
+    )
+
+    df_impacts.to_excel(output_path / (filename + ".xlsx"))
+    dfs_impacts[filename] = df_impacts.to_dict("records")
+
+
+df_cfs_simapro: pd.DataFrame = extract_characterization_factors(methods = simapro_methods)
+df_cfs_xml: pd.DataFrame = extract_characterization_factors(methods = ecoinvent_methods)
+df_cfs_openlca: pd.DataFrame = extract_characterization_factors(methods = openlca_methods)
+
+df_cfs_simapro.to_excel(output_path / "cfs_simapro.xlsx")
+df_cfs_xml.to_excel(output_path / "cfs_xml.xlsx")
+df_cfs_openlca.to_excel(output_path / "cfs_openlca.xlsx")
+
+del df_impacts, df_cfs_simapro, df_cfs_xml, df_cfs_openlca
 
 #%% Comparison 1
 
@@ -1905,43 +2374,50 @@ ecoinvent_simapro_inventories_unreg: list = [m for m in bw2data.Database(ecoinve
 # ... from ecoinvent (XML)
 ecoinvent_xml_inventories: list = [m for m in bw2data.Database(ecoinvent_db_name_xml)]
 
-# Run LCA calculation
-lca_ecoinvent_simapro: LCA_Calculation = LCA_Calculation(activities = ecoinvent_simapro_inventories,
-                                                         methods = simapro_methods)
-lca_ecoinvent_simapro.calculate(calculate_LCIA_scores = True)
-LCA_results_ecoinvent_simapro: dict[str, pd.DataFrame] = lca_ecoinvent_simapro.get_results(extended = True)
-lca_ecoinvent_simapro.write_results(path = output_path,
-                                    filename = "LCA_results_ecoinvent_simapro",
-                                    use_timestamp_in_filename = True,
-                                    extended = True)
+# ... from ecoinvent (openLCA)
+ecoinvent_openlca_inventories: list = [m for m in bw2data.Database(ecoinvent_db_name_openlca)]
 
-# Run LCA calculation
-lca_ecoinvent_simapro_unreg: LCA_Calculation = LCA_Calculation(activities = ecoinvent_simapro_inventories_unreg,
-                                                               methods = simapro_methods)
-lca_ecoinvent_simapro_unreg.calculate(calculate_LCIA_scores = True)
-LCA_results_ecoinvent_simapro_unreg: dict[str, pd.DataFrame] = lca_ecoinvent_simapro_unreg.get_results(extended = True)
-lca_ecoinvent_simapro_unreg.write_results(path = output_path,
-                                          filename = "LCA_results_ecoinvent_simapro_unreg",
-                                          use_timestamp_in_filename = True,
-                                          extended = True)
 
-# Run LCA calculation
-lca_ecoinvent_xml: LCA_Calculation = LCA_Calculation(activities = ecoinvent_xml_inventories,
-                                                     methods = ecoinvent_methods)
-lca_ecoinvent_xml.calculate(calculate_LCIA_scores = True)
-LCA_results_ecoinvent_xml: dict[str, pd.DataFrame] = lca_ecoinvent_xml.get_results(extended = True)
-lca_ecoinvent_xml.write_results(path = output_path,
-                                filename = "LCA_results_ecoinvent_xml",
-                                use_timestamp_in_filename = True,
-                                extended = True)
+ecoinvent_xml_code_to_simapro_code_mapping: dict = {
+    m["activity_code"] + "_" + m["reference_product_code"]: m["code"]
+    for m in ecoinvent_simapro_inventories
+    if m["activity_code"] is not None and m["reference_product_code"] is not None
+}
 
-ecoinvent_xml_code_to_simapro_code_mapping: dict = {m["activity_code"] + "_" + m["reference_product_code"]: m["code"] for m in ecoinvent_simapro_inventories if m["activity_code"] is not None and m["reference_product_code"] is not None}
+pattern1: str = "^# DescriptionecoQuery: (https://.*)/documentationecoQuery(.*)$"
+pattern2: str = "^# DescriptionecoQuery: (https://.*)/documentation(.*)$"
+df_ecoinvent_database_overview: pd.DataFrame = pd.read_excel(here / "Database-Overview-for-ecoinvent-v3.11.xlsx", sheet_name = "Cut-Off AO")
+ecoquery_doc_to_xml_code_mapping: dict = {row["ecoQuery URL"]: row["Activity UUID & Product UUID"] for idx, row in df_ecoinvent_database_overview.iterrows()}
 
-for m in LCA_results_ecoinvent_xml["LCIA_scores"]:
-    m["Activity_code"]: str = ecoinvent_xml_code_to_simapro_code_mapping[m["Activity_code"]]
+openlca_code_to_xml_code_mapping: dict = {}
+for item in ecoinvent_openlca_inventories:
+    
+    try:
+        ecoquery_doc: str = re.match(pattern1, item["simapro metadata"]["Comment"])[1] + "/documentation"
+    except:
+        ecoquery_doc: str = re.match(pattern2, item["simapro metadata"]["Comment"])[1] + "/documentation"
 
-df_1: pd.DataFrame = pd.DataFrame(LCA_results_ecoinvent_simapro["LCIA_scores"] + LCA_results_ecoinvent_xml["LCIA_scores"])
-df_1.to_csv(output_path / "comparison_ecoinvent_SimaPro_XML.csv")
+    xml_code: str = ecoquery_doc_to_xml_code_mapping[ecoquery_doc]
+    openlca_code_to_xml_code_mapping[item["code"]] = xml_code
+
+
+
+for m in dfs_impacts["LCA_results_ecoinvent_xml"]:
+    m["Activity_code"] = ecoinvent_xml_code_to_simapro_code_mapping[m["Activity_code"]]
+
+
+for m in dfs_impacts["LCA_results_ecoinvent_openlca"]:
+    xml_code: str = openlca_code_to_xml_code_mapping[m["Activity_code"]]
+    m["Activity_code"] = ecoinvent_xml_code_to_simapro_code_mapping[xml_code]
+    
+
+df_1: pd.DataFrame = pd.DataFrame(
+    dfs_impacts["LCA_results_ecoinvent_simapro"] + 
+    dfs_impacts["LCA_results_ecoinvent_xml"] + 
+    dfs_impacts["LCA_results_ecoinvent_openlca"]
+)
+df_1.to_csv(output_path / "comparison_ecoinvent_SimaPro_XML_openLCA.csv")
+
 
 df_LCIA_mapping: pd.DataFrame = pd.read_excel(here / "LCIA_method_mapping.xlsx")
 
@@ -1950,23 +2426,20 @@ LCIA_mapping: dict = {}
 for idx, line in df_LCIA_mapping.iterrows():
     LCIA_mapping[literal_eval(line["SimaPro"])] = line["Standardized_name"]
     LCIA_mapping[literal_eval(line["XML"])] = line["Standardized_name"]
+    LCIA_mapping[literal_eval(line["OpenLCA"])] = line["Standardized_name"]
 
 df_1["Method_standardized"] = [LCIA_mapping.get(m, "") for m in list(df_1["Method"])]
-df_1.query("Method_standardized != ''").to_csv(output_path / "comparison_ecoinvent_SimaPro_XML_filtered.csv")
+df_1.query("Method_standardized != ''").to_csv(output_path / "comparison_ecoinvent_SimaPro_XML_openLCA_filtered.csv")
 
-cfs_simapro: list[dict] = lca_ecoinvent_simapro.get_characterization_factors(extended = True)
-cfs_xml: list[dict] = lca_ecoinvent_xml.get_characterization_factors(extended = True)
-
-df_cfs_simapro: pd.DataFrame = pd.DataFrame(cfs_simapro)
-df_cfs_xml: pd.DataFrame = pd.DataFrame(cfs_xml)
-
-df_cfs_simapro.to_excel(output_path / "cfs_simapro.xlsx")
-df_cfs_xml.to_excel(output_path / "cfs_xml.xlsx")
+del df_1
 
 
 #%% Comparison 2
 
 # Extract all inventories
+# ... from migrated ecoinvent (XML)
+ecoinvent_xml_inventories_migrated: list = [m for m in bw2data.Database(ecoinvent_db_name_xml_migrated)]
+
 # ... from Agribalyse (SimaPro) with ecoinvent v3.8 background
 agribalyse_simapro_inventories: list = [m for m in bw2data.Database(agribalyse_db_name_simapro)]
 
@@ -1991,66 +2464,40 @@ agrifootprint_simapro_inventories: list = [m for m in bw2data.Database(agrifootp
 # ... from AgriFootprint (SimaPro) with ecoinvent v3.10 background
 agrifootprint_updated_simapro_inventories: list = [m for m in bw2data.Database(agrifootprint_db_name_updated_simapro)]
 
-# Run LCA calculation
-lca_agribalyse_simapro: LCA_Calculation = LCA_Calculation(activities = agribalyse_simapro_inventories,
-                                                          methods = simapro_methods)
-lca_agribalyse_simapro.calculate(calculate_LCIA_scores = True)
-LCA_results_agribalyse_simapro: dict[str, pd.DataFrame] = lca_agribalyse_simapro.get_results(extended = True)
+
+db_name_foods: list[str] = [
+    agribalyse_db_name_simapro,
+    agribalyse_db_name_updated_simapro,
+    wfldb_db_name_simapro,
+    wfldb_db_name_updated_simapro,
+    salca_db_name_simapro,
+    salca_db_name_updated_simapro,
+    agrifootprint_db_name_simapro,
+    agrifootprint_db_name_updated_simapro
+]
 
 
-# Run LCA calculation
-lca_agribalyse_updated_simapro: LCA_Calculation = LCA_Calculation(activities = agribalyse_updated_simapro_inventories,
-                                                                  methods = simapro_methods)
-lca_agribalyse_updated_simapro.calculate(calculate_LCIA_scores = True)
-LCA_results_agribalyse_updated_simapro: dict[str, pd.DataFrame] = lca_agribalyse_updated_simapro.get_results(extended = True)
+impacts_foods: list[dict] = []
 
-# Run LCA calculation
-lca_wfldb_simapro: LCA_Calculation = LCA_Calculation(activities = wfldb_simapro_inventories,
-                                                     methods = simapro_methods)
-lca_wfldb_simapro.calculate(calculate_LCIA_scores = True)
-LCA_results_wfldb_simapro: dict[str, pd.DataFrame] = lca_wfldb_simapro.get_results(extended = True)
+for db_name in db_name_foods:
+    print(db_name)
+    
+    df_impacts: pd.DataFrame = calculate_all_impacts(
+        db_name,
+        methods = simapro_methods,
+        activity_fields = {
+            "Activity_name": "name",
+            "Activity_SimaPro_name": "SimaPro name",
+            "Activity_categories": "categories",
+            "Activity_unit": "unit",
+            "Activity_location": "location"
+        }
+    )
 
-# Run LCA calculation
-lca_wfldb_updated_simapro: LCA_Calculation = LCA_Calculation(activities = wfldb_updated_simapro_inventories,
-                                                             methods = simapro_methods)
-lca_wfldb_updated_simapro.calculate(calculate_LCIA_scores = True)
-LCA_results_wfldb_updated_simapro: dict[str, pd.DataFrame] = lca_wfldb_updated_simapro.get_results(extended = True)
+    impacts_foods += df_impacts.to_dict("records")
 
-# Run LCA calculation
-lca_salca_simapro: LCA_Calculation = LCA_Calculation(activities = salca_simapro_inventories,
-                                                     methods = simapro_methods)
-lca_salca_simapro.calculate(calculate_LCIA_scores = True)
-LCA_results_salca_simapro: dict[str, pd.DataFrame] = lca_salca_simapro.get_results(extended = True)
 
-# Run LCA calculation
-lca_salca_updated_simapro: LCA_Calculation = LCA_Calculation(activities = salca_updated_simapro_inventories,
-                                                             methods = simapro_methods)
-lca_salca_updated_simapro.calculate(calculate_LCIA_scores = True)
-LCA_results_salca_updated_simapro: dict[str, pd.DataFrame] = lca_salca_updated_simapro.get_results(extended = True)
-
-# Run LCA calculation
-lca_agrifootprint_simapro: LCA_Calculation = LCA_Calculation(activities = agrifootprint_simapro_inventories,
-                                                     methods = simapro_methods)
-lca_agrifootprint_simapro.calculate(calculate_LCIA_scores = True)
-LCA_results_agrifootprint_simapro: dict[str, pd.DataFrame] = lca_agrifootprint_simapro.get_results(extended = True)
-
-# Run LCA calculation
-lca_agrifootprint_updated_simapro: LCA_Calculation = LCA_Calculation(activities = agrifootprint_updated_simapro_inventories,
-                                                                     methods = simapro_methods)
-lca_agrifootprint_updated_simapro.calculate(calculate_LCIA_scores = True)
-LCA_results_agrifootprint_updated_simapro: dict[str, pd.DataFrame] = lca_agrifootprint_updated_simapro.get_results(extended = True)
-
-LCA_results_to_join: list[dict] = (LCA_results_agribalyse_simapro["LCIA_scores"] +
-                                   LCA_results_agribalyse_updated_simapro["LCIA_scores"] +
-                                   LCA_results_wfldb_simapro["LCIA_scores"] +
-                                   LCA_results_wfldb_updated_simapro["LCIA_scores"] +
-                                   LCA_results_salca_simapro["LCIA_scores"] +
-                                   LCA_results_salca_updated_simapro["LCIA_scores"] +
-                                   LCA_results_agrifootprint_simapro["LCIA_scores"] +
-                                   LCA_results_agrifootprint_updated_simapro["LCIA_scores"]
-                                   )
-
-df_2: pd.DataFrame = pd.DataFrame(LCA_results_to_join)
+df_2: pd.DataFrame = pd.DataFrame(impacts_foods)
 df_2.to_csv(output_path / "comparison_updated_background.csv")
 
 df_2["Method_standardized"] = [LCIA_mapping.get(m, "") for m in list(df_2["Method"])]
@@ -2058,35 +2505,94 @@ df_2.query("Method_standardized != ''").to_csv(output_path / "comparison_updated
 
 #%% Get LCI emission contribution
 
-used_codes_in_xml: dict = {m["Activity_code"]: True for m in LCA_results_ecoinvent_xml["LCIA_scores"]}
+used_codes_in_xml: dict = {m["Activity_code"]: True for m in dfs_impacts["LCA_results_ecoinvent_xml"]}
+used_codes_in_openlca: dict = {m["Activity_code"]: True for m in dfs_impacts["LCA_results_ecoinvent_openlca"]}
 ecoinvent_simapro_inventories_equal_to_xml = [m for m in ecoinvent_simapro_inventories if used_codes_in_xml.get(m["code"], False)]
+ecoinvent_simapro_inventories_equal_to_openlca = [m for m in ecoinvent_simapro_inventories if used_codes_in_openlca.get(m["code"], False)]
 
 if len(ecoinvent_simapro_inventories_equal_to_xml) != len(ecoinvent_xml_inventories):
     raise ValueError("Length of simapro and xml ecoinvent databases are different: {} vs. {}".format(len(ecoinvent_simapro_inventories_equal_to_xml), len(ecoinvent_xml_inventories)))
 
-# Run LCA calculation
-bio_used_1: pd.DataFrame = extract_LCI_exchanges(acts = ecoinvent_simapro_inventories_equal_to_xml, db_name = "ecoinvent_SimaPro")
-bio_used_2: pd.DataFrame = extract_LCI_exchanges(acts = ecoinvent_xml_inventories, db_name = "ecoinvent_XML")
-bio_used_3: pd.DataFrame = extract_LCI_exchanges(acts = agribalyse_simapro_inventories, db_name = "agribalyse_SimaPro")
-bio_used_4: pd.DataFrame = extract_LCI_exchanges(acts = agribalyse_updated_simapro_inventories, db_name = "agribalyse_SimaPro_updated")
-bio_used_5: pd.DataFrame = extract_LCI_exchanges(acts = wfldb_simapro_inventories, db_name = "wfldb_SimaPro")
-bio_used_6: pd.DataFrame = extract_LCI_exchanges(acts = wfldb_updated_simapro_inventories, db_name = "wfldb_SimaPro_updated")
-bio_used_7: pd.DataFrame = extract_LCI_exchanges(acts = salca_simapro_inventories, db_name = "salca_SimaPro")
-bio_used_8: pd.DataFrame = extract_LCI_exchanges(acts = salca_updated_simapro_inventories, db_name = "salca_SimaPro_updated")
-bio_used_9: pd.DataFrame = extract_LCI_exchanges(acts = agrifootprint_simapro_inventories, db_name = "agrifootprint_SimaPro")
-bio_used_10: pd.DataFrame = extract_LCI_exchanges(acts = agrifootprint_updated_simapro_inventories, db_name = "agrifootprint_SimaPro_updated")
+if len(ecoinvent_simapro_inventories_equal_to_openlca) != len(ecoinvent_openlca_inventories):
+    raise ValueError("Length of xml and openlca ecoinvent databases are different: {} vs. {}".format(len(ecoinvent_simapro_inventories_equal_to_openlca), len(ecoinvent_openlca_inventories)))
 
-bio_used: list[pd.DataFrame] = [bio_used_1,
-                                bio_used_2,
-                                bio_used_3,
-                                bio_used_4,
-                                bio_used_5,
-                                bio_used_6,
-                                bio_used_7,
-                                bio_used_8,
-                                bio_used_9,
-                                bio_used_10
-                                ]
+
+# Run LCA calculation
+bio_used_1: pd.DataFrame = extract_LCI_exchanges(
+    acts = ecoinvent_simapro_inventories_equal_to_xml,
+    db_name = "ecoinvent_SimaPro",
+    chunk_size = len(ecoinvent_simapro_inventories_equal_to_xml)
+)
+bio_used_2: pd.DataFrame = extract_LCI_exchanges(
+    acts = ecoinvent_xml_inventories,
+    db_name = "ecoinvent_XML",
+    chunk_size = len(ecoinvent_xml_inventories)
+)
+bio_used_22: pd.DataFrame = extract_LCI_exchanges(
+    acts = ecoinvent_xml_inventories_migrated,
+    db_name = "ecoinvent_XML_migrated",
+    chunk_size = len(ecoinvent_xml_inventories_migrated)
+)
+bio_used_222: pd.DataFrame = extract_LCI_exchanges(
+    acts = ecoinvent_openlca_inventories,
+    db_name = "ecoinvent_openLCA",
+    chunk_size = len(ecoinvent_openlca_inventories)
+)
+bio_used_3: pd.DataFrame = extract_LCI_exchanges(
+    acts = agribalyse_simapro_inventories,
+    db_name = "agribalyse_SimaPro",
+    chunk_size = len(agribalyse_simapro_inventories)
+)
+bio_used_4: pd.DataFrame = extract_LCI_exchanges(
+    acts = agribalyse_updated_simapro_inventories,
+    db_name = "agribalyse_SimaPro_updated",
+    chunk_size = len(agribalyse_updated_simapro_inventories)
+)
+bio_used_5: pd.DataFrame = extract_LCI_exchanges(
+    acts = wfldb_simapro_inventories,
+    db_name = "wfldb_SimaPro",
+    chunk_size = len(wfldb_simapro_inventories)
+)
+bio_used_6: pd.DataFrame = extract_LCI_exchanges(
+    acts = wfldb_updated_simapro_inventories,
+    db_name = "wfldb_SimaPro_updated",
+    chunk_size = len(wfldb_updated_simapro_inventories)
+)
+bio_used_7: pd.DataFrame = extract_LCI_exchanges(
+    acts = salca_simapro_inventories,
+    db_name = "salca_SimaPro",
+    chunk_size = len(salca_simapro_inventories)
+)
+bio_used_8: pd.DataFrame = extract_LCI_exchanges(
+    acts = salca_updated_simapro_inventories,
+    db_name = "salca_SimaPro_updated",
+    chunk_size = len(salca_updated_simapro_inventories)
+)
+bio_used_9: pd.DataFrame = extract_LCI_exchanges(
+    acts = agrifootprint_simapro_inventories,
+    db_name = "agrifootprint_SimaPro",
+    chunk_size = len(agrifootprint_simapro_inventories)
+)
+bio_used_10: pd.DataFrame = extract_LCI_exchanges(
+    acts = agrifootprint_updated_simapro_inventories,
+    db_name = "agrifootprint_SimaPro_updated",
+    chunk_size = len(agrifootprint_updated_simapro_inventories)
+)
+
+bio_used: list[pd.DataFrame] = [
+    bio_used_1,
+    bio_used_2,
+    bio_used_22,
+    bio_used_222,
+    bio_used_3,
+    bio_used_4,
+    bio_used_5,
+    bio_used_6,
+    bio_used_7,
+    bio_used_8,
+    bio_used_9,
+    bio_used_10
+]
 
 df_bio_used: pd.DataFrame = pd.DataFrame(pd.concat(bio_used))
 dcts: list[dict] = [bw2data.Database(m["Flow_database"]).get(m["Flow_code"]) for idx, m in df_bio_used.iterrows()]
@@ -2098,33 +2604,3 @@ df_bio_used["Flow_unit"] = [m["unit"] for m in dcts]
 df_bio_used.to_excel(output_path / "biosphere_flows_per_database.xlsx")
 
 
-#%%
-for method_name, _ in LCIA_mapping.items():
-    method = bw2data.Method(method_name).load()
-    print(str(len(method)) + " char. factors, " + str(method_name))
-    print()
-
-#%%
-# import pandas as pd
-water_use_method: tuple = ('Environmental Footprint v3.1', 'Water use')
-lca_calculation: LCA_Calculation = LCA_Calculation(activities = [], methods = [water_use_method])
-water_use_cfs: list[dict] = lca_calculation.get_characterization_factors([water_use_method])
-water_use_cfs_df: pd.DataFrame = pd.DataFrame(water_use_cfs)
-water_use_cfs_df.to_excel(output_path / "water_use_cfs.xlsx")
-
-
-#%%
-# Load JSON file
-with open(output_path / ("biosphere_flows_from_XML.json"), "r") as f:
-    bio_xml = json.load(f)
-    
-with open(output_path / ("biosphere_flows_from_SimaPro.json"), "r") as f:
-    bio_simapro = json.load(f)
-
-# Write to Excel
-pd.DataFrame(list(bio_xml.values())).to_excel(output_path / "biosphere_flows_from_XML.xlsx", index = False)
-pd.DataFrame(list(bio_simapro.values())).to_excel(output_path / "biosphere_flows_from_SimaPro.xlsx", index = False)
-
-#%%
-time_elapsed: datetime.timedelta = datetime.datetime.now() - start_time
-pd.DataFrame([{"Log": "Creating the project took {} minutes".format(time_elapsed.total_seconds() / 60)}]).to_excel(output_path / "setting_project_time.xlsx")
