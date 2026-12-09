@@ -3,7 +3,7 @@ here: pathlib.Path = pathlib.Path(__file__).parent
 
 if __name__ == "__main__":
     import os
-    os.chdir(here.parent.parent)
+    os.chdir(here.parent)
 
 import re
 import ast
@@ -61,20 +61,20 @@ from extraction_cf import extract_characterization_factors
 #%% File- and folderpaths, key variables
 
 # LCI and LCIA data
-LCI_ecoinvent_simapro_folderpath: pathlib.Path = here.parent.parent / "data" / "lci" / "ECO_fromSimaPro"
-LCI_ecoinvent_xml_folderpath: pathlib.Path = here.parent.parent / "data" / "lci" / "ECO_fromXML"
+LCI_ecoinvent_simapro_folderpath: pathlib.Path = here.parent / "data" / "lci" / "ECO_fromSimaPro"
+LCI_ecoinvent_xml_folderpath: pathlib.Path = here.parent / "data" / "lci" / "ECO_fromXML"
 LCI_ecoinvent_xml_data_folderpath_temp: pathlib.Path = LCI_ecoinvent_xml_folderpath / "ecoinvent 3.11_cutoff_ecoSpold02"
 LCI_ecoinvent_xml_data_folderpath: pathlib.Path = LCI_ecoinvent_xml_folderpath / "ecoinvent 3.11_cutoff_ecoSpold02"
 LCI_ecoinvent_xml_datasets_folderpath_temp: pathlib.Path = LCI_ecoinvent_xml_data_folderpath_temp / "datasets"
 LCI_ecoinvent_xml_datasets_folderpath: pathlib.Path = LCI_ecoinvent_xml_data_folderpath / "datasets"
-LCI_agribalyse_simapro_folderpath: pathlib.Path = here.parent.parent / "data" / "lci" / "AGB_fromSimaPro"
-LCI_ecoinvent_openlca_folderpath: pathlib.Path = here.parent.parent / "data" / "lci" / "ECO_fromOpenLCA"
-LCI_agrifootprint_simapro_folderpath: pathlib.Path = here.parent.parent / "data" / "lci" / "AGF_fromSimaPro"
-LCI_wfldb_simapro_folderpath: pathlib.Path = here.parent.parent / "data" / "lci" / "WFLDB_fromSimaPro"
-LCI_salca_simapro_folderpath: pathlib.Path = here.parent.parent / "data" / "lci" / "SALCA_fromSimaPro"
-LCIA_SimaPro_CSV_folderpath: pathlib.Path = here.parent.parent / "data" / "lcia" / "fromSimaPro"
-LCIA_XML_folderpath_temp: pathlib.Path = here.parent.parent / "data" / "lcia" / "fromXML" / "ecoinvent 3.11_LCIA_implementation"
-LCIA_XML_folderpath: pathlib.Path = here.parent.parent / "data" / "lcia" / "fromXML" / "ecoinvent 3.11_LCIA_implementation"
+LCI_agribalyse_simapro_folderpath: pathlib.Path = here.parent / "data" / "lci" / "AGB_fromSimaPro"
+LCI_ecoinvent_openlca_folderpath: pathlib.Path = here.parent / "data" / "lci" / "ECO_fromOpenLCA"
+LCI_agrifootprint_simapro_folderpath: pathlib.Path = here.parent / "data" / "lci" / "AGF_fromSimaPro"
+LCI_wfldb_simapro_folderpath: pathlib.Path = here.parent / "data" / "lci" / "WFLDB_fromSimaPro"
+LCI_salca_simapro_folderpath: pathlib.Path = here.parent / "data" / "lci" / "SALCA_fromSimaPro"
+LCIA_SimaPro_CSV_folderpath: pathlib.Path = here.parent / "data" / "lcia" / "fromSimaPro"
+LCIA_XML_folderpath_temp: pathlib.Path = here.parent / "data" / "lcia" / "fromXML" / "ecoinvent 3.11_LCIA_implementation"
+LCIA_XML_folderpath: pathlib.Path = here.parent / "data" / "lcia" / "fromXML" / "ecoinvent 3.11_LCIA_implementation"
 LCIA_XML_filename_temp: str = "LCIA Implementation 3.11.xlsx"
 LCIA_XML_filename: str = "LCIA Implementation 3.11.xlsx"
 LCIA_XML_filepath_temp: pathlib.Path = LCIA_XML_folderpath_temp / LCIA_XML_filename_temp
@@ -83,13 +83,13 @@ LCIA_XML_sheetname: str = "CFs"
 LCIA_XML_elementary_exchanges_filename: str = "ElementaryExchanges.xml"
 LCIA_XML_elementary_exchanges_filepath_temp: pathlib.Path = LCI_ecoinvent_xml_data_folderpath_temp / "MasterData" / LCIA_XML_elementary_exchanges_filename
 LCIA_XML_elementary_exchanges_filepath: pathlib.Path = LCI_ecoinvent_xml_data_folderpath / "MasterData" / LCIA_XML_elementary_exchanges_filename
-LCIA_openlca_CSV_folderpath: pathlib.Path = here.parent.parent / "data" / "lcia" / "fromOpenLCA"
+LCIA_openlca_CSV_folderpath: pathlib.Path = here.parent / "data" / "lcia" / "fromOpenLCA"
 
 # Generic and Brightway
 if bw2data.__version__[0] >= 4:
-    project_path: pathlib.Path = here.parent.parent.parent  / "projects"
+    project_path: pathlib.Path = here.parent.parent  / "projects"
 else:
-    project_path: pathlib.Path = here.parent.parent.parent / "projects"
+    project_path: pathlib.Path = here.parent.parent / "projects"
 
 start_time: datetime.datetime = datetime.datetime.now()
 project_path.mkdir(exist_ok = True)
@@ -1297,7 +1297,7 @@ correspondence_obj: Correspondence = Correspondence(ecoinvent_model_type = "cuto
 
 # Add the correspondence data to the correspondence object
 for filename, FROM_version, TO_version in correspondence_files_and_versions:
-    correspondence_obj.read_correspondence_dataframe(filepath_correspondence_excel = here.parent.parent / "correspondence" / "data" / filename,
+    correspondence_obj.read_correspondence_dataframe(filepath_correspondence_excel = here.parent / "correspondence" / "data" / filename,
                                                      FROM_version = FROM_version,
                                                      TO_version = TO_version
                                                      )
@@ -1656,7 +1656,7 @@ agribalyse_db_updated_simapro.apply_strategy(partial(link.remove_linking,
                                                      biosphere_exchanges = False), verbose = True)
 
 fp_tech_mapping_AGB: pathlib.Path = output_path / "technosphere_mapping_AGB.xlsx"
-# pd.DataFrame(agribalyse_successful).to_excel(fp_tech_mapping_AGB.parent / "technosphere_mapping_AGB_new.xlsx")
+pd.DataFrame(agribalyse_successful).to_excel(fp_tech_mapping_AGB.parent / "technosphere_mapping_AGB.xlsx")
 
 dp_agb, warnings_agb = build_datapackage_tech(
     input_path = fp_tech_mapping_AGB,
@@ -1830,7 +1830,7 @@ wfldb_db_updated_simapro.apply_strategy(partial(link.remove_linking,
                                                 biosphere_exchanges = False), verbose = True)
 
 fp_tech_mapping_WFLDB: pathlib.Path = output_path / "technosphere_mapping_WFLDB.xlsx"
-# pd.DataFrame(wfldb_successful).to_excel(fp_tech_mapping_WFLDB.parent / "technosphere_mapping_WFLDB_new.xlsx")
+pd.DataFrame(wfldb_successful).to_excel(fp_tech_mapping_WFLDB.parent / "technosphere_mapping_WFLDB.xlsx")
 
 dp_wfldb, warnings_wfldb = build_datapackage_tech(
     input_path = fp_tech_mapping_WFLDB,
@@ -2013,7 +2013,7 @@ salca_db_updated_simapro.apply_strategy(partial(link.remove_linking,
                                                 biosphere_exchanges = False), verbose = True)
 
 fp_tech_mapping_SALCA: pathlib.Path = output_path / "technosphere_mapping_SALCA.xlsx"
-# pd.DataFrame(salca_successful).to_excel(fp_tech_mapping_SALCA.parent / "technosphere_mapping_SALCA_new.xlsx")
+pd.DataFrame(salca_successful).to_excel(fp_tech_mapping_SALCA.parent / "technosphere_mapping_SALCA.xlsx")
 
 dp_salca, warnings_salca = build_datapackage_tech(
     input_path = fp_tech_mapping_SALCA,
@@ -2194,7 +2194,7 @@ agrifootprint_db_updated_simapro.apply_strategy(partial(link.remove_linking,
                                                         biosphere_exchanges = False), verbose = True)
 
 fp_tech_mapping_AGF: pathlib.Path = output_path / "technosphere_mapping_AGF.xlsx"
-# pd.DataFrame(agrifootprint_successful).to_excel(fp_tech_mapping_AGF.parent / "technosphere_mapping_AGF_new.xlsx")
+pd.DataFrame(agrifootprint_successful).to_excel(fp_tech_mapping_AGF.parent / "technosphere_mapping_AGF.xlsx")
 
 dp_agf, warnings_agf = build_datapackage_tech(
     input_path = fp_tech_mapping_AGF,
