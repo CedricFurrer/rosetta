@@ -1683,6 +1683,155 @@ def import_SimaPro_LCI_inventories(SimaPro_CSV_LCI_filepaths: list,
 
 
 
+def import_excel_LCI_inventories(excel_LCI_filepaths: list,
+                                 db_name: str,
+                                 link_internally : bool = True,
+                                 verbose: bool = True,
+                                 ) -> bw2io.importers.base_lci.LCIImporter:
+    
+    # Make variable check
+    hp.check_function_input_type(import_excel_LCI_inventories, locals())
+    
+    # Check if all list elements are of type pathlib.Path
+    not_pathlib_object: list = [m for m in excel_LCI_filepaths if not isinstance(m, pathlib.Path)]
+    if not_pathlib_object != []:
+        raise ValueError("Function input variable 'paths_to_excel_LCI_files' only accepts a list with elements of type pathlib.Path.")
+    
+    # # ... filenames of CSV's which should be imported
+    # list_of_SimaPro_inventory_CSV_filepaths: list[pathlib.Path] = [m for m in paths_to_SimaPro_CSV_LCI_files.iterdir() if m.suffix.lower() == ".csv"]
+    
+    # if list_of_SimaPro_inventory_CSV_filepaths == []:
+    #     raise ValueError("No SimaPro LCI files found in path:\n{}".format(list_of_SimaPro_inventory_CSV_filepaths))
+    
+    # Import data from SimaPro CSV file using Brightway function
+    if verbose:
+        print(starting + "Import inventories from Excel Importer:")
+    
+    # Create new list to store all inventory dicts
+    db: list[dict] = []
+    
+    # Loop through each file individually and use Brightway importer to read data
+    for filepath in excel_LCI_filepaths:
+        db += copy.deepcopy(bw2io.ExcelImporter(str(filepath)))
+    
+    # ... make sure that all categories fields of all biosphere flows are of type tuple    
+    db: list[dict] = ensure_categories_are_tuples(db)
+    
+    # ... we remove the second category (= sub_category) of the categories field if it is unspecified
+    db: list[dict] = bw2io.strategies.biosphere.drop_unspecified_subcategories(db)
+    
+    # ... SimaPro contains multioutput inventories. Brightway can only handle one output per inventory.
+    # if an inventory contains multiple outputs, we copy the inventory and create duplicated ones for each output. We adjust the output and allocation factors accordingly.
+    db: list[dict] = bw2io.strategies.simapro.sp_allocate_products(db)
+    
+    # ... Output products which have an allocation factor of 0 have no impact. 
+    # it is no harm to keep them. However, it is more convenient to exclude them because they are of no relevance for us either. So we remove all which have 0 allocation.
+    db: list[dict] = bw2io.strategies.simapro.fix_zero_allocation_products(db)
+    
+    # ... add more fields to each inventory dictionary --> we want to keep the SimaPro standard
+    db: list[dict] = create_SimaPro_fields(db, for_ds = True, for_exchanges = True)
+    
+    # ecoinvent per se uses different names for categories and units
+    # units are also transformed
+    # if specified beforehand, certain import strategies are applied which normalize the current information of the exchange flows to ecoinvent standard
+    db: list[dict] = normalize_simapro_biosphere_categories(db)
+        
+    # ... we do the same as for the normalization of the categories also for the normalization of units
+    # this means, we use the brightway mapping to normalize 'kg' to 'kilogram' for instance
+    db: list[dict] = bw2io.strategies.generic.normalize_units(db)
+        
+    # ... at the end, we try to transform all units to a common standard, if possible
+    # 'kilowatt hour' and 'kilojoule' are for example both transformed to 'megajoule' using a respective factor for transformation
+    db: list[dict] = transformation_units(db)
+    
+    # ... SimaPro contains regionalized flows. But: the country is only specified within the name of a flow. That is inconvenient
+    # we extract the country/region of a flow (if there is any) from the name and write this information to a separate field 'location'
+    # flows where no region is specified obtain the location 'GLO'
+    select_GLO_in_name_valid_for_method_import = False
+    db: list[dict] = add_location_to_biosphere_exchanges(db,
+                                                         select_GLO_in_name_valid_for_method_import = select_GLO_in_name_valid_for_method_import)
+    
+    # ... with SimaPro, we need to link by top and sub category individually for biosphere flows
+    # this is not possible, if we have only one field which combines both categories
+    # Therefore, we write the categories field into two separate fields, one for top category and one for sub category
+    db: list[dict] = add_top_and_subcategory_fields_for_biosphere_flows(db)
+    
+    # Normalize and add a CAS number from a mapping, if possible
+    db: list[dict] = normalize_and_add_CAS_number(db)
+    
+    # ... SimaPro has no specific field to specify the location of an inventory. It is usually included in the name of an inventory. This is inconvenient.
+    # for all inventories and exchange flows, names are checked with regex patterns if they contain a region. If yes, it is extracted as best as possible.
+    # if it can not be extracted, it is specified as 'not identified'
+    # the name is updated: a placeholder '{COUNTRY}' is put where the location originally has been placed.
+    db: list[dict] = extract_geography_from_SimaPro_name(db)
+    
+    # ... set a UUID for each inventory based on the Brightway strategy
+    db: list[dict] = set_code(db,
+                              fields = ("name", "unit", "location"),
+                              overwrite = True,
+                              strip = True,
+                              case_insensitive = True,
+                              remove_special_characters = False)
+    
+    # ... the flows of the SimaPro category 'Final waste flows' is of no use for us.
+    # we can therefore remove it
+    db: list[dict] = drop_final_waste_flows(db)
+    
+    # ... SimaPro has an own classification for inventories. This classification is helpful to group inventories, search and filter them.
+    # however, this category is hidden in the production exchange, where it is not really accessible for us.
+    # we therefore extract it from the production exchange and write it to the inventory.
+    db: list[dict] = add_SimaPro_classification(db)
+    
+    # ... SimaPro assigns each technosphere inventory into a category (category type). This information is especially needed, when we want to export inventories back again into SimaPro.
+    # we therefore write the SimaPro categories to a specific field in the inventory, so that we can easily access it.
+    db: list[dict] = add_SimaPro_categories_and_category_type(db)
+    
+    # ... the allocation amount is only found in the production exchange
+    # this is inconvenient, especially if we want to use it later. We therefore write it as an additional field to the inventory dictionary
+    db: list[dict] = add_allocation_field(db)
+    
+    # ... the output amount is only found in the production exchange
+    # this is inconvenient, especially if we want to use it later. We therefore write it as an additional field to the inventory dictionary
+    # NOTE: to get to the original amount, we need to multiply the production amount with the allocation factor. We also need to do that after having transformed units. Otherwise, the unit of other fields is adapted but not the output amount, which leads to a wronge value for the output amount.
+    db: list[dict] = add_output_amount_field(db)
+    
+    # ... after discussion, duplicates should not happen, therefore if there are any, the collaborator should be aware of it and delete them manually
+    # removing them in this script would not be transparent and could remove the wrong one
+    # ... we can not write duplicates and therefore need to remove them before
+    # we can specify the fields which should be used to identify the duplicates
+    # db: list[dict] = remove_duplicates(db,
+    #                                    fields = ("name", "unit", "location"),
+    #                                    strip = True,
+    #                                    case_insensitive = True,
+    #                                    remove_special_characters = False)
+        
+    # ... exchanges that have an amount of 0 will not contribute to the environmental impacts
+    # we can therefore remove them
+    db: list[dict] = remove_exchanges_with_zero_amount(db)
+    
+    db: list[dict] = extract_ecoinvent_UUID_from_SimaPro_comment_field(db)
+    db: list[dict] = identify_and_detoxify_SimaPro_name_of_ecoinvent_inventories(db)
+    
+    # Apply internal linking of activities
+    if link_internally :
+        db: list[dict] = link.link_activities_internally(db,
+                                                         production_exchanges = True,
+                                                         substitution_exchanges = True,
+                                                         technosphere_exchanges = True,
+                                                         relink = False,
+                                                         strip = True,
+                                                         case_insensitive = True,
+                                                         remove_special_characters = False,
+                                                         verbose = verbose)
+    
+    # As brightway importer object    
+    db_as_obj: bw2io.importers.base_lci.LCIImporter = bw2io.importers.base_lci.LCIImporter(db_name)
+    db_as_obj.data: list[dict] = db
+    
+    return db_as_obj
+
+
+
 #%% Function to import the ecoinvent database from XML files
 
 def create_XML_biosphere_from_elmentary_exchanges_file(filepath_ElementaryExchanges: pathlib.Path,
