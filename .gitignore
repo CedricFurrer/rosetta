@@ -47,6 +47,7 @@ Thumbs.db
 # Other #
 #########
 *.pyc
+*.cmake
 
 # File extensions #
 ###################
@@ -71,6 +72,7 @@ notebook/Brightway2_projects
 defaults/all-MiniLM-L6-v2
 */archive/*
 archive/*
+CondaEnvs/*
 
 # Keep .gitkeep #
 #################
