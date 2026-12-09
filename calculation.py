@@ -461,7 +461,7 @@ class LCA_Calculation():
         # Construct a placeholder array with a random activity key and the length of the biosphere array
         # Note that storing a tuple in an array would be doable, but we then run into issues converting it back
         # That's why we cast the tuple to a string first
-        activity_key_array: np.array = self._get_element_array(element = str(self.activities[0].key), length = length_biosphere_array, dtype = "U")
+        activity_key_array: np.array = self._get_element_array(element = str(self.activities[0].key), length = length_biosphere_array, dtype = object)
         
         # Extract the array type from the inventory
         inventory_dtype = self._get_LCA_object(database = database).inventory.dtype
@@ -513,7 +513,7 @@ class LCA_Calculation():
         # Construct a placeholder array with a random activity key and the length of the activity array
         # Note that storing a tuple in an array would be doable, but we then run into issues converting it back
         # That's why we cast the tuple to a string first
-        activity_key_array: np.array = self._get_element_array(element = str(self.activities[0].key), length = length_activity_array, dtype = "U")
+        activity_key_array: np.array = self._get_element_array(element = str(self.activities[0].key), length = length_activity_array, dtype = object)
         
         # Extract the array type from the inventory
         inventory_dtype = self._get_LCA_object(database = database).inventory.dtype
@@ -827,7 +827,7 @@ class LCA_Calculation():
                 _dummy_structured_emission_array: np.array = self._get_structured_array_for_LCI_emission_contribution(database = database)
                 
                 # Prepare an array with the activity key of the length of the dummy emission contribution array
-                emission_contribution_activity_key_array: np.array = self._get_element_array(str(activity_key), len(_dummy_structured_emission_array["activity_key"]), dtype = "U")
+                emission_contribution_activity_key_array: np.array = self._get_element_array(str(activity_key), len(_dummy_structured_emission_array["activity_key"]), dtype = object)
                 
                 
             # Extract the LCI emission contribution
@@ -863,7 +863,7 @@ class LCA_Calculation():
                 _dummy_structured_process_array: np.array = self._get_structured_array_for_LCI_process_contribution(database = database)
                 
                 # Prepare an array with the activity key of the length of the dummy process contribution array
-                process_contribution_activity_key_array: np.array = self._get_element_array(str(activity_key), len(_dummy_structured_process_array["activity_key"]), dtype = "U")
+                process_contribution_activity_key_array: np.array = self._get_element_array(str(activity_key), len(_dummy_structured_process_array["activity_key"]), dtype = object)
             
             
             
